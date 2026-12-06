@@ -8,11 +8,25 @@
 
 import { recognize, warmOcr } from './ocr.js';
 import { api, pageImage } from './api.js';
-import { bitmapFromUrl, fitCanvas } from './imageops.js';
+import { bitmapFromUrl, fitCanvas, applyLook } from './imageops.js';
 
 export const JOB_EDGE = 1600;   // 识别用的成图长边，够看清小字，又不至于慢到没法用
 
-export async function runBookOcr({ bookId, pages, batchSize = 4, onProgress, isCancelled }) {
+/**
+ * 准备识别用的画布。几何必须和导出一致（同样取 pageImage、同样只缩不放），
+ * 否则文字层坐标会对不上页面；所以这里只叠滤镜去阴影，不裁四角、不转方向。
+ * 已经处理过的页（有 pageUrl）滤镜早就烤进图里了，直接用。
+ */
+async function pageCanvas(page, bookFilter) {
+  const bitmap = await bitmapFromUrl(pageImage(page));
+  const canvas = fitCanvas(bitmap, bitmap.width, bitmap.height, JOB_EDGE);
+  bitmap.close?.();
+  if (page.pageUrl) return canvas;
+  const filter = page.filter || bookFilter || 'enhance';
+  return applyLook(canvas, filter, page.brightness || 0);
+}
+
+export async function runBookOcr({ bookId, pages, batchSize = 4, bookFilter = 'enhance', onProgress, isCancelled }) {
   const todo = pages.filter((p) => !p.ocr && pageImage(p));
   if (!todo.length) return { done: 0, total: 0, failed: 0 };
 
@@ -24,9 +38,7 @@ export async function runBookOcr({ bookId, pages, batchSize = 4, onProgress, isC
     if (isCancelled?.()) break;
     const started = performance.now();
     try {
-      const bitmap = await bitmapFromUrl(pageImage(page));
-      const canvas = fitCanvas(bitmap, bitmap.width, bitmap.height, JOB_EDGE);
-      bitmap.close?.();
+      const canvas = await pageCanvas(page, bookFilter);
       const result = await recognize(canvas);
       if (result.words.length) {
         await api.ocrPut(bookId, page.id, {

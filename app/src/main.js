@@ -266,6 +266,7 @@ async function startOcr() {
     const res = await runBookOcr({
       bookId: book.id,
       pages: book.pages,
+      bookFilter: book.filter,
       onProgress: ({ done, total, page, error, ms }) => {
         spent += ms || 0;
         const scale = done ? ` · 均 ${(spent / done / 1000).toFixed(1)}s/页` : '';
