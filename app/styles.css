@@ -234,6 +234,15 @@ code { background: rgba(0,0,0,.06); padding: 1px 4px; border-radius: 4px; font-s
   background: rgba(37,99,235,.85);
   border-color: rgba(255,255,255,.5);
 }
+/* AI 框选是一次性动作，不是开关：按下时给个进行中的样子 */
+#btn-auto-frame { display: inline-flex; align-items: center; gap: 5px; }
+#btn-auto-frame.busy { opacity: .7; pointer-events: none; }
+#btn-auto-frame.busy::before {
+  content: ""; width: 9px; height: 9px; border-radius: 50%;
+  border: 1.5px solid rgba(255,255,255,.45); border-top-color: #fff;
+  animation: spin .7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 
 .cap-hint {
   position: absolute; left: 50%; transform: translateX(-50%);

@@ -99,17 +99,19 @@ async function main() {
   await s.send('Page.enable');
   await s.send('Log.enable');
 
-  // 合成"相机"：1200×1600，画一页带文字的纸
+  // 合成"相机"：1200×1600，深色桌面上一页带文字的纸（AI 框选才有边可找）
   await s.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `(() => {
       const canvas = document.createElement('canvas');
       canvas.width = 1200;
       canvas.height = 1600;
       const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#f7f4ec';
+      ctx.fillStyle = '#4a4038';
       ctx.fillRect(0, 0, 1200, 1600);
+      ctx.fillStyle = '#f7f4ec';
+      ctx.fillRect(110, 120, 980, 1370);
       ctx.fillStyle = '#141414';
-      for (let i = 0; i < 24; i += 1) ctx.fillRect(150, 170 + i * 56, 620 + (i % 4) * 90, 18);
+      for (let i = 0; i < 24; i += 1) ctx.fillRect(170, 210 + i * 50, 700 + (i % 4) * 60, 16);
       const stream = canvas.captureStream(30);
       const devices = navigator.mediaDevices || {};
       devices.getUserMedia = async () => stream;
@@ -167,35 +169,78 @@ async function main() {
 
   const apiPages = () => s.eval(`fetch('/api/books/${bookId}').then(r => r.json()).then(d => d.book.pages.map(p => ({w:p.width,h:p.height})))`, true);
 
-  // ---- 1. 单页：默认框拍一张
+  // ---- 1. AI 框选：点一次按钮贴合页面，之后不再自己动
+  const boxAt = () => s.eval(`document.getElementById('guide-canvas').dataset.box`);
+  const boxBefore = await boxAt();
+  await s.eval(`document.getElementById('btn-auto-frame').click(); true`);
+  await s.wait(`document.getElementById('guide-canvas').dataset.box !== '${boxBefore}'`, 40000, 'AI 框选生效');
+  // 贴合有 200ms 动画，等它停下来（连续 5 次采样不变）
+  let boxAfter = '';
+  let stable = 0;
+  for (let i = 0; i < 200 && stable < 5; i += 1) {
+    const now = await boxAt();
+    if (now === boxAfter) stable += 1;
+    else {
+      boxAfter = now;
+      stable = 0;
+    }
+    await sleep(100);
+  }
+  log('AI 框选', `${boxBefore} → ${boxAfter}`);
+  if (boxBefore === boxAfter) throw new Error('AI 框选没有改变框');
+  if (!/AI 框选/.test(await s.eval(`document.getElementById('btn-auto-frame').textContent`))) throw new Error('按钮文案没恢复');
+  await sleep(1600); // 老版本每 750ms 跟一次，这里确认它不再自己动
+  if ((await boxAt()) !== boxAfter) throw new Error('框还在自己动，应该只在点按钮时跑一次');
+  log('一次性', '1.6s 后框未变');
+
+  // ---- 1. 单页：AI 贴好框拍一张
   await s.eval(`document.getElementById('btn-shutter').click(); true`);
   await s.wait(`/^1 页/.test(document.getElementById('cap-count').textContent)`, 25000, '第 1 页上传');
   const first = (await apiPages())[0];
   log('单页默认框', `${first.w}×${first.h}`);
 
-  // ---- 2. 拖右上角把框拉大，再拍一张，成图应该更大
-  const rect = await s.eval(`(() => { const r = document.getElementById('guide-canvas').getBoundingClientRect(); const b = document.getElementById('guide-canvas').dataset.box.split(',').map(Number); return {x:r.x,y:r.y,w:r.width,h:r.height,box:b}; })()`);
-  log('当前框', JSON.stringify(rect.box));
-  const startX = rect.x + rect.box[0] + rect.box[2];
-  const startY = rect.y + rect.box[1];
-  await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: startX, y: startY, button: 'left', clickCount: 1 });
-  await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: startX + 30, y: startY - 40, button: 'left', buttons: 1 });
-  await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: startX + 30, y: startY - 40, button: 'left', clickCount: 1 });
-  await sleep(400);
+  // 拖右下角：先往里收，成图变小；再往外拉，成图变大
+  const grip = async () => {
+    const r = await s.eval(`(() => { const el = document.getElementById('guide-canvas'); const b = el.getBoundingClientRect(); const v = el.dataset.box.split(',').map(Number); return {x:b.x + v[0] + v[2], y:b.y + v[1] + v[3], box:v}; })()`);
+    return r;
+  };
+  const drag = async (dx, dy) => {
+    const { x, y, box } = await grip();
+    const px = x - 5;
+    const py = y - 5;
+    const target = await s.eval(`(() => { const t = document.elementFromPoint(${px}, ${py}); return t ? (t.id || t.className || t.tagName) : 'none'; })()`);
+    log('当前框', `${JSON.stringify(box)} 按下点=${Math.round(px)},${Math.round(py)} 命中=${target}`);
+    await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', clickCount: 1 });
+    await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px + dx, y: py + dy, button: 'left', buttons: 1 });
+    await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px + dx, y: py + dy, button: 'left', clickCount: 1 });
+    await sleep(400);
+    const after = await s.eval(`document.getElementById('guide-canvas').dataset.box`);
+    log('拖完', after);
+    if (after === box.join(',')) throw new Error('拖角没改变框');
+  };
+
+  await drag(-40, -30); // 收小（幅度不能太大，框本来就顶到上下栏的极限了）
   await s.eval(`document.getElementById('btn-shutter').click(); true`);
   await s.wait(`/^2 页/.test(document.getElementById('cap-count').textContent)`, 25000, '第 2 页上传');
   const second = (await apiPages())[1];
-  log('拉大框之后', `${second.w}×${second.h}`);
-  if (!(second.w > first.w)) throw new Error('框拉大后成图没变大');
+  log('框收小之后', `${second.w}×${second.h}`);
+  if (!(second.w < first.w)) throw new Error('框收小后成图没变小');
+
+  await drag(60, 45); // 拉大
+  await s.eval(`document.getElementById('btn-shutter').click(); true`);
+  await s.wait(`/^3 页/.test(document.getElementById('cap-count').textContent)`, 25000, '第 3 页上传');
+  const third = (await apiPages())[2];
+  log('框拉大之后', `${third.w}×${third.h}`);
+  if (!(third.w > second.w)) throw new Error('框拉大后成图没变大');
 
   // ---- 3. 双页：一次快门出两页
   await s.eval(`document.querySelector('#mode-chips .chip[data-mode="double"]').click(); true`);
   await sleep(300);
   await s.eval(`document.getElementById('btn-shutter').click(); true`);
-  await s.wait(`/^4 页/.test(document.getElementById('cap-count').textContent)`, 30000, '双页切分上传');
+  await s.wait(`/^5 页/.test(document.getElementById('cap-count').textContent)`, 30000, '双页切分上传');
   const all = await apiPages();
-  log('双页一次出两页', `${all[2].w}×${all[2].h} / ${all[3].w}×${all[3].h}`);
-  if (Math.abs(all[2].w - all[3].w) > 2) throw new Error('左右两页宽度不一致');
+  log('双页一次出两页', `${all[3].w}×${all[3].h} / ${all[4].w}×${all[4].h}`);
+  if (Math.abs(all[3].w - all[4].w) > 2) throw new Error('左右两页宽度不一致');
 
   // ---- 4. 处理页：AI 找边 + 调整持久化
   await s.eval(`document.getElementById('btn-done').click(); true`);

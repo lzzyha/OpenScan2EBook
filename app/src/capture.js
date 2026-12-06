@@ -36,9 +36,8 @@ export async function initCapture(bookId) {
 
   let box = null; // {x,y,w,h} 单位是 overlay 的 CSS 像素
   let drag = null;
-  let autoOn = false;
-  let autoTimer = null;
-  let autoBusy = false;
+  let framing = false; // AI 框选正在跑
+  let animRaf = 0;
 
   $('cap-name').textContent = book.name;
   paintChips();
@@ -83,9 +82,9 @@ export async function initCapture(bookId) {
   }
 
   function stopCamera() {
-    autoOn = false;
-    clearInterval(autoTimer);
-    paintChips();
+    cancelAnimationFrame(animRaf);
+    framing = false;
+    setAutoBusy(false);
     if (stream) {
       stream.getTracks().forEach((track) => track.stop());
       stream = null;
@@ -113,20 +112,42 @@ export async function initCapture(bookId) {
     return mode === 'double' ? aspect * 2 : aspect;
   }
 
+  /** 上下两条栏（比例 chips、页条+快门）浮在画面上，框别钻进去，否则那两组角按不到。 */
+  function safeInsets() {
+    const { w: W, h: H } = bounds();
+    const rect = overlay.getBoundingClientRect();
+    const bar = $('guide-chips');
+    const bottomBar = document.querySelector('.cap-bottom');
+    let top = 8;
+    let bottom = 6;
+    if (bar) {
+      const barRect = bar.getBoundingClientRect();
+      if (barRect.height) top = Math.max(8, Math.round(barRect.bottom - rect.top) + 10);
+    }
+    if (bottomBar) {
+      const barRect = bottomBar.getBoundingClientRect();
+      if (barRect.height) bottom = Math.max(6, Math.round(rect.bottom - barRect.top) + 10);
+    }
+    return { top: Math.min(top, H * 0.3), side: Math.max(4, W * 0.01), bottom: Math.min(bottom, H * 0.35) };
+  }
+
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+
   function clampBox(next) {
     const { w: W, h: H } = bounds();
-    const pad = 6;
+    const { top, side, bottom } = safeInsets();
+    const ratio = next.w / next.h || 1;
     const minW = Math.min(W * 0.24, 180);
-    let w = Math.min(Math.max(next.w, minW), W - pad * 2);
-    let h = w / (next.w / next.h || 1);
-    const maxH = H - pad * 2;
-    if (h > maxH) {
-      h = maxH;
-      w = h * (next.w / next.h || 1);
-    }
-    const x = Math.min(Math.max(next.x, pad), W - pad - w);
-    const y = Math.min(Math.max(next.y, pad), H - pad - h);
-    return { x, y, w, h };
+    const maxW = W - side * 2;
+    const maxH = H - top - bottom;
+    const w = Math.min(Math.max(next.w, Math.min(minW, maxW)), Math.min(maxW, maxH * ratio));
+    const h = w / ratio;
+    return {
+      x: clamp(next.x, side, W - side - w),
+      y: clamp(next.y, top, H - bottom - h),
+      w,
+      h,
+    };
   }
 
   /** 从「居中 + 高度占 X%」开始，并把上次拖过的大小捡回来。 */
@@ -250,25 +271,27 @@ export async function initCapture(bookId) {
     return -1;
   }
 
-  function setAuto(on) {
-    autoOn = on;
-    clearInterval(autoTimer);
-    paintChips();
-    if (!on) return;
-    warmEdge();
-    autoTimer = setInterval(followPage, 750);
-    followPage();
-  }
-
-  /** AI 找边：把框贴到画面里的书页上。检测不到就不动。 */
-  async function followPage() {
-    if (!autoOn || autoBusy || !started || !video.videoWidth) return;
-    autoBusy = true;
+  /**
+   * AI 框选：点一下按钮，对当前这一帧跑一次检测，把框贴到画面里的书页上。
+   * 不做持续跟踪——省电，也不会在你手动调框时跟你抢。
+   */
+  async function frameOnce() {
+    if (framing) return;
+    if (!started || !video.videoWidth || !box) {
+      toast('摄像头还没准备好', 2500);
+      return;
+    }
+    framing = true;
+    setAutoBusy(true);
     try {
+      warmEdge();
       const small = canvasOf(720, Math.round((720 * video.videoHeight) / video.videoWidth));
       small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
       const quad = await detectEdges(small);
-      if (!quad) return;
+      if (!quad) {
+        toast('这一帧没认出页面，稳住手机再点一次', 3000);
+        return;
+      }
       const map = coverMap();
       const toCss = (nx, ny) => [map.ox + nx * map.vw * map.scale, map.oy + ny * map.vh * map.scale];
       const pts = [0, 1, 2, 3].map((i) => toCss(quad[i * 2], quad[i * 2 + 1]));
@@ -276,25 +299,54 @@ export async function initCapture(bookId) {
       const ys = pts.map((p) => p[1]);
       const padX = (Math.max(...xs) - Math.min(...xs)) * 0.02;
       const padY = (Math.max(...ys) - Math.min(...ys)) * 0.02;
-      const target = clampBox({
-        x: Math.min(...xs) - padX,
-        y: Math.min(...ys) - padY,
-        w: Math.max(...xs) - Math.min(...xs) + padX * 2,
-        h: Math.max(...ys) - Math.min(...ys) + padY * 2,
-      });
-      const k = box ? 0.4 : 1;
-      box = box
-        ? {
-            x: box.x + (target.x - box.x) * k,
-            y: box.y + (target.y - box.y) * k,
-            w: box.w + (target.w - box.w) * k,
-            h: box.h + (target.h - box.h) * k,
-          }
-        : target;
-      drawGuide();
+      animateTo(
+        clampBox({
+          x: Math.min(...xs) - padX,
+          y: Math.min(...ys) - padY,
+          w: Math.max(...xs) - Math.min(...xs) + padX * 2,
+          h: Math.max(...ys) - Math.min(...ys) + padY * 2,
+        }),
+      );
+    } catch (err) {
+      toast(`AI 框选用不了（${err.message || err.name}），手动拖一下框`, 4000);
     } finally {
-      autoBusy = false;
+      framing = false;
+      setAutoBusy(false);
     }
+  }
+
+  /** 框从当前位置滑到目标位置，200ms 左右，比生硬跳过去好判断。 */
+  function animateTo(target) {
+    cancelAnimationFrame(animRaf);
+    const from = { ...box };
+    const t0 = performance.now();
+    const dur = 200;
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / dur);
+      const e = 1 - (1 - t) ** 3;
+      box = {
+        x: from.x + (target.x - from.x) * e,
+        y: from.y + (target.y - from.y) * e,
+        w: from.w + (target.w - from.w) * e,
+        h: from.h + (target.h - from.h) * e,
+      };
+      drawGuide();
+      if (t < 1) animRaf = requestAnimationFrame(step);
+      else {
+        box = target;
+        drawGuide();
+        saveBox();
+      }
+    };
+    animRaf = requestAnimationFrame(step);
+  }
+
+  function setAutoBusy(busy) {
+    const btn = $('btn-auto-frame');
+    if (!btn) return;
+    btn.classList.toggle('busy', busy);
+    btn.setAttribute('aria-busy', String(busy));
+    btn.textContent = busy ? '识别中…' : 'AI 框选';
   }
 
   // -------- 预览（cover 裁切）坐标 → 照片像素坐标的比例映射
@@ -508,7 +560,7 @@ export async function initCapture(bookId) {
     event.preventDefault();
     overlay.setPointerCapture?.(event.pointerId);
     drag = { hit, startPos: pos, startBox: { ...box } };
-    if (autoOn) setAuto(false); // 手动调过就以人为主
+    cancelAnimationFrame(animRaf); // 手动调框优先，停掉正在滑动的动画
   };
 
   const onPointMove = (event) => {
@@ -598,7 +650,7 @@ export async function initCapture(bookId) {
     });
   });
 
-  on($('btn-auto-frame'), 'click', () => setAuto(!autoOn));
+  on($('btn-auto-frame'), 'click', frameOnce);
 
   on(window, 'resize', onResize);
   on(window, 'orientationchange', onResize);
@@ -612,16 +664,15 @@ export async function initCapture(bookId) {
     document.querySelectorAll('#aspect-chips .chip').forEach((chip) => {
       chip.setAttribute('aria-pressed', String(Math.abs(Number(chip.dataset.aspect) - aspect) < 0.0005));
     });
-    const auto = $('btn-auto-frame');
-    if (auto) auto.setAttribute('aria-pressed', String(autoOn));
   }
 
   await openCamera();
+  warmEdge(); // 后台把模型准备好，点「AI 框选」时就不用等首次加载
   requestWakeLock();
 
   return () => {
     unbinds.forEach((fn) => fn());
-    clearInterval(autoTimer);
+    cancelAnimationFrame(animRaf);
     stopCamera();
     releaseWakeLock();
     queue.forEach((item) => URL.revokeObjectURL(item.url));
