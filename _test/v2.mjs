@@ -296,6 +296,26 @@ async function main() {
   if (!(dimsBack[0] > dimsBack[1])) throw new Error('重开又转回去了');
   if (rotSaved !== 90) throw new Error('服务端没记住 rotation');
 
+  // ---- 6. 预览图点一下铺满屏幕，再点关闭
+  await s.eval(`document.getElementById('ed-preview-box').click(); true`);
+  await s.wait(`document.getElementById('ed-lightbox').hidden === false`, 25000, '大图打开');
+  const lb = await s.eval(`(() => {
+    const c = document.getElementById('ed-lightbox-canvas');
+    const box = document.getElementById('ed-lightbox').getBoundingClientRect();
+    return {
+      px: c.width, py: c.height,
+      shown: Math.round(c.getBoundingClientRect().width),
+      small: Math.round(document.getElementById('ed-preview').getBoundingClientRect().width),
+      cover: Math.round(box.width), vw: innerWidth,
+    };
+  })()`);
+  log('预览放大', `${lb.px}×${lb.py} 显示宽 ${lb.shown}（小图 ${lb.small}），遮罩 ${lb.cover}/${lb.vw}`);
+  if (!(lb.shown > lb.small * 1.5)) throw new Error('放大图没有明显变大');
+  if (lb.cover !== lb.vw) throw new Error('大图没铺满屏幕');
+  await s.eval(`document.getElementById('ed-lightbox').click(); true`);
+  await s.wait(`document.getElementById('ed-lightbox').hidden === true`, 5000, '再点关闭');
+  log('再点关闭', '已收起');
+
   console.log('\nV2 通过');
   ws.close();
 }

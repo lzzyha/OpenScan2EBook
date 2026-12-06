@@ -159,8 +159,10 @@
       </div>
 
       <div class="ed-group">
-        <label class="ed-label">预览</label>
-        <div class="ed-preview"><canvas id="ed-preview"></canvas></div>
+        <label class="ed-label">预览 <span class="muted small">· 点图放大</span></label>
+        <div class="ed-preview" id="ed-preview-box" title="点击放大看细节">
+          <canvas id="ed-preview"></canvas>
+        </div>
         <div id="ed-size" class="muted small"></div>
         <div id="ed-saved" class="muted small" hidden>已保存调整</div>
       </div>
@@ -175,6 +177,11 @@
       <p class="muted small">← → 切页 · Enter 确认 · 拖动四角微调</p>
     </aside>
   </main>
+
+  <div id="ed-lightbox" class="lightbox" hidden>
+    <canvas id="ed-lightbox-canvas"></canvas>
+    <div class="lightbox-tip">再点一下关闭</div>
+  </div>
 </section>
 
 <!-- 新建书本 -->

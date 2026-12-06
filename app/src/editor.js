@@ -21,6 +21,7 @@ import { $, toast, busy, idle } from './ui.js';
 
 const WORK_EDGE = 2400;
 const PREVIEW_EDGE = 820;
+const LIGHT_EDGE = 1900;
 const SAVE_DELAY = 600;
 
 function crop(source, sx, sy, sw, sh) {
@@ -45,6 +46,8 @@ export async function initEditor(bookId, pageId) {
   const mask = $('ed-mask');
   const handles = $('ed-handles');
   const preview = $('ed-preview');
+  const lightbox = $('ed-lightbox');
+  const lightCanvas = $('ed-lightbox-canvas');
 
   let base = null;
   let corners = Array.isArray(page.corners) && page.corners.length === 8 ? page.corners.slice() : null;
@@ -58,6 +61,7 @@ export async function initEditor(bookId, pageId) {
   let dirty = false;
   let working = false;
   let drag = null;
+  let lightToken = 0;
 
   $('ed-title').textContent = book.name;
   $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
@@ -233,6 +237,33 @@ export async function initEditor(bookId, pageId) {
     }, 1600);
   }
 
+  // -------- 预览图放大（点一下铺满屏幕，再点关掉）
+
+  async function openLightbox() {
+    if (!lightbox.hidden) {
+      closeLightbox();
+      return;
+    }
+    const token = ++lightToken;
+    try {
+      const rectified = await rectifyTo(base, corners, LIGHT_EDGE);
+      if (token !== lightToken) return;
+      const looked = await applyLook(rectified, filter, brightness);
+      if (token !== lightToken) return;
+      lightCanvas.width = looked.width;
+      lightCanvas.height = looked.height;
+      lightCanvas.getContext('2d').drawImage(looked, 0, 0);
+      lightbox.hidden = false;
+    } catch (err) {
+      toast(err.message || '放大失败', 3000);
+    }
+  }
+
+  function closeLightbox() {
+    lightToken += 1;
+    lightbox.hidden = true;
+  }
+
   // -------- 动作
 
   function paintChips() {
@@ -372,6 +403,13 @@ export async function initEditor(bookId, pageId) {
   // -------- 事件
 
   const onKey = (event) => {
+    if (!lightbox.hidden) {
+      if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        closeLightbox();
+      }
+      return; // 大图开着时别让左右键翻页
+    }
     if (event.target.matches('input, select, textarea')) return;
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -408,6 +446,8 @@ export async function initEditor(bookId, pageId) {
   on($('btn-ed-rotate'), 'click', rotate);
   on($('btn-ed-reset'), 'click', resetCorners);
   on($('btn-ed-split'), 'click', splitPage);
+  on($('ed-preview-box'), 'click', openLightbox);
+  on(lightbox, 'click', closeLightbox);
   on($('btn-ed-back'), 'click', () => {
     location.hash = `#/book/${bookId}`;
   });
@@ -430,6 +470,7 @@ export async function initEditor(bookId, pageId) {
     clearTimeout(previewTimer);
     clearTimeout(saveTimer);
     previewToken += 1;
+    closeLightbox();
     if (dirty) saveEdits(); // 离开前把没落盘的调整补上
     binds.forEach((fn) => fn());
     window.removeEventListener('keydown', onKey);
