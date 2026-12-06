@@ -35,6 +35,7 @@ export async function initCapture(bookId) {
   let wakeLock = null;
 
   let box = null; // {x,y,w,h} 单位是 overlay 的 CSS 像素
+  let view = null; // 视频画面在 overlay 里的显示矩形 {x,y,w,h,scale}
   let drag = null;
   let framing = false; // AI 框选正在跑
   let animRaf = 0;
@@ -72,6 +73,7 @@ export async function initCapture(bookId) {
       }
       started = true;
       resizeOverlay();
+      layoutVideo();
       resetBox();
       hint.classList.remove('gone');
       setTimeout(() => hint.classList.add('gone'), 4000);
@@ -103,8 +105,55 @@ export async function initCapture(bookId) {
     overlay.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  /** 上下两条栏之间那块「舞台」，摄像头画面只在这里面显示。 */
+  function stageRect() {
+    const rect = overlay.getBoundingClientRect();
+    const bar = $('guide-chips');
+    const bottomBar = document.querySelector('.cap-bottom');
+    let top = 8;
+    let bottom = 8;
+    if (bar) {
+      const barRect = bar.getBoundingClientRect();
+      if (barRect.height) top = Math.max(8, Math.round(barRect.bottom - rect.top) + 8);
+    }
+    if (bottomBar) {
+      const barRect = bottomBar.getBoundingClientRect();
+      if (barRect.height) bottom = Math.max(8, Math.round(rect.bottom - barRect.top) + 8);
+    }
+    const w = Math.max(80, overlay.clientWidth - 16);
+    const h = Math.max(80, overlay.clientHeight - top - bottom);
+    return { x: 8, y: top, w, h };
+  }
+
+  /**
+   * 按视频比例把画面居中放进舞台（contain），并把实际位置写成内联样式。
+   * 返回这块矩形，取景框、快门裁切、AI 框选全按它换算。
+   */
+  function layoutVideo() {
+    const stage = stageRect();
+    const vw = video.videoWidth || 16;
+    const vh = video.videoHeight || 9;
+    const scale = Math.min(stage.w / vw, stage.h / vh);
+    const w = Math.max(1, Math.round(vw * scale));
+    const h = Math.max(1, Math.round(vh * scale));
+    view = {
+      x: stage.x + Math.round((stage.w - w) / 2),
+      y: stage.y + Math.round((stage.h - h) / 2),
+      w,
+      h,
+      scale,
+    };
+    video.style.left = `${view.x}px`;
+    video.style.top = `${view.y}px`;
+    video.style.width = `${w}px`;
+    video.style.height = `${h}px`;
+    return view;
+  }
+
+  /** 框的活动范围 = 视频画面矩形，不再扣上下栏（栏本来就在画面外）。 */
   function bounds() {
-    return { w: overlay.clientWidth, h: overlay.clientHeight };
+    if (view && view.w && view.h) return view;
+    return { x: 0, y: 0, w: overlay.clientWidth, h: overlay.clientHeight, scale: 1 };
   }
 
   /** 单页是页面比例，双页是两页并排（宽 = 2 × 页宽）。 */
@@ -112,39 +161,22 @@ export async function initCapture(bookId) {
     return mode === 'double' ? aspect * 2 : aspect;
   }
 
-  /** 上下两条栏（比例 chips、页条+快门）浮在画面上，框别钻进去，否则那两组角按不到。 */
-  function safeInsets() {
-    const { w: W, h: H } = bounds();
-    const rect = overlay.getBoundingClientRect();
-    const bar = $('guide-chips');
-    const bottomBar = document.querySelector('.cap-bottom');
-    let top = 8;
-    let bottom = 6;
-    if (bar) {
-      const barRect = bar.getBoundingClientRect();
-      if (barRect.height) top = Math.max(8, Math.round(barRect.bottom - rect.top) + 10);
-    }
-    if (bottomBar) {
-      const barRect = bottomBar.getBoundingClientRect();
-      if (barRect.height) bottom = Math.max(6, Math.round(rect.bottom - barRect.top) + 10);
-    }
-    return { top: Math.min(top, H * 0.3), side: Math.max(4, W * 0.01), bottom: Math.min(bottom, H * 0.35) };
-  }
-
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
+  /** 框四周留一点点余量，好让角标还画得下。 */
+  const EDGE_PAD = 6;
+
   function clampBox(next) {
-    const { w: W, h: H } = bounds();
-    const { top, side, bottom } = safeInsets();
+    const { x: VX, y: VY, w: VW, h: VH } = bounds();
     const ratio = next.w / next.h || 1;
-    const minW = Math.min(W * 0.24, 180);
-    const maxW = W - side * 2;
-    const maxH = H - top - bottom;
+    const minW = Math.min(VW * 0.24, 180);
+    const maxW = VW - EDGE_PAD * 2;
+    const maxH = VH - EDGE_PAD * 2;
     const w = Math.min(Math.max(next.w, Math.min(minW, maxW)), Math.min(maxW, maxH * ratio));
     const h = w / ratio;
     return {
-      x: clamp(next.x, side, W - side - w),
-      y: clamp(next.y, top, H - bottom - h),
+      x: clamp(next.x, VX + EDGE_PAD, VX + VW - EDGE_PAD - w),
+      y: clamp(next.y, VY + EDGE_PAD, VY + VH - EDGE_PAD - h),
       w,
       h,
     };
@@ -152,36 +184,37 @@ export async function initCapture(bookId) {
 
   /** 从「居中 + 高度占 X%」开始，并把上次拖过的大小捡回来。 */
   function resetBox() {
-    const { w: W, h: H } = bounds();
-    if (!W || !H) return;
+    const { x: VX, y: VY, w: VW, h: VH } = bounds();
+    if (!VW || !VH) return;
     const saved = prefs.get(`guideBox.${mode}`);
     const ratio = targetRatio();
-    let h = H * 0.52;
+    let h = VH * 0.55;
     let w = h * ratio;
-    if (w > W * 0.94) {
-      w = W * 0.94;
+    if (w > VW * 0.94) {
+      w = VW * 0.94;
       h = w / ratio;
     }
     if (saved && saved.w > 0 && saved.h > 0 && saved.cx > 0) {
-      w = saved.w * W;
-      h = saved.h * H;
+      w = saved.w * VW;
+      h = saved.h * VH;
       const ratioNow = w / h;
       if (Math.abs(ratioNow - ratio) / ratio > 0.08) h = w / ratio; // 换了模式就按新比例修正
     }
-    const cx = saved && saved.cx > 0 ? saved.cx * W : W / 2;
-    const cy = saved && saved.cy > 0 ? saved.cy * H : H * 0.44;
+    const hasSaved = saved && saved.cx > 0 && saved.cy > 0;
+    const cx = hasSaved ? VX + saved.cx * VW : VX + VW / 2;
+    const cy = hasSaved ? VY + saved.cy * VH : VY + VH / 2;
     box = clampBox({ x: cx - w / 2, y: cy - h / 2, w, h });
     drawGuide();
   }
 
   function saveBox() {
-    const { w: W, h: H } = bounds();
-    if (!box || !W || !H) return;
+    const { x: VX, y: VY, w: VW, h: VH } = bounds();
+    if (!box || !VW || !VH) return;
     prefs.set(`guideBox.${mode}`, {
-      cx: (box.x + box.w / 2) / W,
-      cy: (box.y + box.h / 2) / H,
-      w: box.w / W,
-      h: box.h / H,
+      cx: (box.x + box.w / 2 - VX) / VW,
+      cy: (box.y + box.h / 2 - VY) / VH,
+      w: box.w / VW,
+      h: box.h / VH,
     });
   }
 
@@ -196,7 +229,8 @@ export async function initCapture(bookId) {
 
   function drawGuide() {
     const ctx = overlay.getContext('2d');
-    const { w: W, h: H } = bounds();
+    const W = overlay.clientWidth;
+    const H = overlay.clientHeight;
     ctx.clearRect(0, 0, W, H);
     if (!started) return;
     if (!box) {
@@ -205,10 +239,11 @@ export async function initCapture(bookId) {
     }
     overlay.dataset.box = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.w)},${Math.round(box.h)}`;
 
-    // 框外压暗
+    // 框外压暗（只压画面内，四周留黑）
+    const { x: VX, y: VY, w: VW, h: VH } = bounds();
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0, W, H);
+    ctx.rect(VX, VY, VW, VH);
     ctx.rect(box.x + box.w, box.y, -box.w, box.h);
     ctx.fillStyle = 'rgba(0,0,0,.52)';
     ctx.fill('evenodd');
@@ -292,8 +327,7 @@ export async function initCapture(bookId) {
         toast('这一帧没认出页面，稳住手机再点一次', 3000);
         return;
       }
-      const map = coverMap();
-      const toCss = (nx, ny) => [map.ox + nx * map.vw * map.scale, map.oy + ny * map.vh * map.scale];
+      const toCss = (nx, ny) => [view.x + nx * view.w, view.y + ny * view.h];
       const pts = [0, 1, 2, 3].map((i) => toCss(quad[i * 2], quad[i * 2 + 1]));
       const xs = pts.map((p) => p[0]);
       const ys = pts.map((p) => p[1]);
@@ -349,15 +383,13 @@ export async function initCapture(bookId) {
     btn.textContent = busy ? '识别中…' : 'AI 框选';
   }
 
-  // -------- 预览（cover 裁切）坐标 → 照片像素坐标的比例映射
+  // -------- 预览坐标（CSS 像素）→ 照片像素坐标的比例映射
 
   function coverMap() {
-    const cssW = video.clientWidth;
-    const cssH = video.clientHeight;
     const vw = video.videoWidth || 1;
     const vh = video.videoHeight || 1;
-    const scale = Math.max(cssW / vw, cssH / vh);
-    return { scale, ox: (cssW - vw * scale) / 2, oy: (cssH - vh * scale) / 2, vw, vh };
+    const v = view || { x: 0, y: 0, w: video.clientWidth || vw, h: video.clientHeight || vh };
+    return { scale: v.w / vw, ox: v.x, oy: v.y, vw, vh };
   }
 
   // -------- 快门
@@ -544,8 +576,9 @@ export async function initCapture(bookId) {
 
   const onResize = () => {
     resizeOverlay();
+    if (started) layoutVideo();
     if (box) {
-      // 尺寸按比例跟着容器走
+      // 窗口变了就按同比例缩放到新画面里
       box = clampBox(box);
     }
     drawGuide();
@@ -654,6 +687,8 @@ export async function initCapture(bookId) {
 
   on(window, 'resize', onResize);
   on(window, 'orientationchange', onResize);
+  on(video, 'loadedmetadata', onResize); // 有些设备 play() 之后才拿到真实尺寸
+  on(video, 'resize', onResize);
   on(document, 'visibilitychange', onVisibility);
   on(window, 'beforeunload', guardUnload);
 

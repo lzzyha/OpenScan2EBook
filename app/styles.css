@@ -244,11 +244,12 @@ code { background: rgba(0,0,0,.06); padding: 1px 4px; border-radius: 4px; font-s
 .view.capture.active { display: block; background: #000; }
 #view-capture { position: fixed; inset: 0; }
 
+/* 摄像头画面不铺满屏幕：JS 按视频比例算好一块居中的矩形放在上下两条栏之间，
+   这样取景框能一直顶到画面的上下边，大书也能整页套进去 */
 #cam {
-  position: absolute; inset: 0;
-  width: 100%; height: 100%;
-  object-fit: cover;
+  position: absolute; left: 0; top: 0;
   background: #000;
+  object-fit: fill;
 }
 #guide-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: auto; touch-action: none; }
 
