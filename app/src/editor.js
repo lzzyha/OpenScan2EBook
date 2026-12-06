@@ -1,0 +1,328 @@
+/**
+ * 处理页：拖四角、选滤镜、切成两页、确认下一张。
+ * 全部本地计算，不联网。
+ */
+
+import { api } from './api.js';
+import {
+  bitmapFromUrl,
+  fitCanvas,
+  detect,
+  rectifyTo,
+  applyLook,
+  toBlob,
+  canvasOf,
+  fullCorners,
+  rotateCorners,
+  rotateCanvas,
+} from './imageops.js';
+import { $, toast, busy, idle } from './ui.js';
+
+const WORK_EDGE = 2400;
+const PREVIEW_EDGE = 820;
+
+function crop(source, sx, sy, sw, sh) {
+  const out = canvasOf(sw, sh);
+  out.getContext('2d').drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+  return out;
+}
+
+export async function initEditor(bookId, pageId) {
+  const { book } = await api.book(bookId);
+  const pages = book.pages;
+  const index = pages.findIndex((p) => p.id === pageId);
+  if (index < 0) {
+    location.hash = `#/book/${bookId}`;
+    return () => {};
+  }
+  const page = pages[index];
+
+  const canvas = $('ed-base');
+  const overlay = $('ed-overlay');
+  const polygon = $('ed-poly');
+  const handles = $('ed-handles');
+  const preview = $('ed-preview');
+
+  let base = null;
+  let corners = Array.isArray(page.corners) && page.corners.length === 8 ? page.corners.slice() : null;
+  let filter = page.status === 'done' && book.filter ? book.filter : book.filter || 'enhance';
+  let brightness = 0;
+  let previewTimer = null;
+  let previewToken = 0;
+  let working = false;
+  let drag = null;
+
+  $('ed-title').textContent = book.name;
+  $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
+  paintChips();
+
+  // -------- 载入原图
+
+  const bitmap = await bitmapFromUrl(page.rawUrl);
+  base = fitCanvas(bitmap, bitmap.width, bitmap.height, WORK_EDGE);
+  bitmap.close?.();
+  paintBase();
+
+  if (!corners) {
+    corners = (await detect(base)) || fullCorners.slice();
+  }
+  syncOverlay();
+  schedulePreview();
+
+  function paintBase() {
+    canvas.width = base.width;
+    canvas.height = base.height;
+    canvas.getContext('2d').drawImage(base, 0, 0);
+  }
+
+  // -------- 叠加层
+
+  function syncOverlay() {
+    const stage = $('ed-stage').getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
+    overlay.style.left = `${rect.left - stage.left}px`;
+    overlay.style.top = `${rect.top - stage.top}px`;
+    overlay.style.width = `${rect.width}px`;
+    overlay.style.height = `${rect.height}px`;
+    overlay.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
+    paintOverlay();
+  }
+
+  function paintOverlay() {
+    const rect = canvas.getBoundingClientRect();
+    const w = rect.width;
+    const h = rect.height;
+    const pts = corners.map((value, i) => value * (i % 2 === 0 ? w : h));
+    polygon.setAttribute('points', `${pts[0]},${pts[1]} ${pts[2]},${pts[3]} ${pts[4]},${pts[5]} ${pts[6]},${pts[7]}`);
+
+    if (!handles.childElementCount) {
+      for (let i = 0; i < 4; i += 1) {
+        const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        circle.setAttribute('r', '9');
+        circle.dataset.index = String(i);
+        handles.appendChild(circle);
+      }
+    }
+    Array.from(handles.children).forEach((circle, i) => {
+      circle.setAttribute('cx', String(corners[i * 2] * w));
+      circle.setAttribute('cy', String(corners[i * 2 + 1] * h));
+    });
+  }
+
+  function onHandleDown(event) {
+    const circle = event.target.closest('circle');
+    if (!circle) return;
+    event.preventDefault();
+    drag = { i: Number(circle.dataset.index) };
+    circle.setPointerCapture?.(event.pointerId);
+  }
+
+  function onHandleMove(event) {
+    if (!drag) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const y = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
+    corners[drag.i * 2] = x;
+    corners[drag.i * 2 + 1] = y;
+    paintOverlay();
+    schedulePreview();
+  }
+
+  function onHandleUp() {
+    drag = null;
+  }
+
+  // -------- 预览
+
+  function schedulePreview() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(renderPreview, 200);
+  }
+
+  async function renderPreview() {
+    const token = ++previewToken;
+    try {
+      const rectified = await rectifyTo(base, corners, PREVIEW_EDGE);
+      if (token !== previewToken) return;
+      const looked = await applyLook(rectified, filter, brightness);
+      if (token !== previewToken) return;
+      preview.width = looked.width;
+      preview.height = looked.height;
+      preview.getContext('2d').drawImage(looked, 0, 0);
+
+      // 估算最终成图尺寸：先按四个角算自然尺寸，再套 2400 的上限
+      const px = (k) => corners[k * 2] * base.width;
+      const py = (k) => corners[k * 2 + 1] * base.height;
+      const seg = (a, b) => Math.hypot(px(b) - px(a), py(b) - py(a));
+      const naturalW = Math.max(seg(0, 1), seg(3, 2));
+      const naturalH = Math.max(seg(0, 3), seg(1, 2));
+      const k = Math.min(1, WORK_EDGE / Math.max(naturalW, naturalH, 1));
+      $('ed-size').textContent = `预览 ${looked.width}×${looked.height}，成图约 ${Math.round(naturalW * k)}×${Math.round(naturalH * k)}`;
+    } catch (err) {
+      $('ed-size').textContent = '预览失败，四角可能重叠了';
+    }
+  }
+
+  // -------- 动作
+
+  function paintChips() {
+    document.querySelectorAll('#ed-filter .chip').forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(chip.dataset.filter === filter));
+    });
+  }
+
+  function goNext() {
+    for (let step = 1; step <= pages.length; step += 1) {
+      const candidate = pages[(index + step) % pages.length];
+      if (candidate.status !== 'done') {
+        location.hash = `#/edit/${bookId}/${candidate.id}`;
+        return;
+      }
+    }
+    toast('这本书都处理完了，可以去导出');
+    location.hash = `#/book/${bookId}`;
+  }
+
+  function goSkip() {
+    const next = pages[index + 1];
+    if (next) {
+      location.hash = `#/edit/${bookId}/${next.id}`;
+    } else {
+      location.hash = `#/book/${bookId}`;
+    }
+  }
+
+  async function confirmPage() {
+    if (working) return;
+    working = true;
+    busy('正在生成页面…');
+    try {
+      const rectified = await rectifyTo(base, corners, WORK_EDGE);
+      const looked = await applyLook(rectified, filter, brightness);
+      const blob = await toBlob(looked, 0.92);
+      await api.putPage(bookId, pageId, blob, { status: 'done' });
+      page.status = 'done';
+      toast(`第 ${index + 1} 页已保存 · ${looked.width}×${looked.height}`);
+      goNext();
+    } catch (err) {
+      toast(err.message || '保存失败', 3500);
+    } finally {
+      working = false;
+      idle();
+    }
+  }
+
+  async function splitPage() {
+    if (working) return;
+    if (!window.confirm('把这一页按中线切成左右两页？切完这一页会成为左页。')) return;
+    working = true;
+    busy('正在切分…');
+    try {
+      const rectified = await rectifyTo(base, corners, WORK_EDGE);
+      const looked = await applyLook(rectified, filter, brightness);
+      const half = Math.floor(looked.width / 2);
+      const left = crop(looked, 0, 0, half, looked.height);
+      const right = crop(looked, half, 0, looked.width - half, looked.height);
+      const leftBlob = await toBlob(left, 0.92);
+      const rightBlob = await toBlob(right, 0.92);
+
+      await api.putPage(bookId, pageId, leftBlob, { status: 'done' });
+      const { page: created } = await api.addPage(bookId, rightBlob, {
+        after: pageId,
+        status: 'done',
+        corners: fullCorners.slice(),
+      });
+      await api.putPage(bookId, created.id, rightBlob, { status: 'done' });
+      toast('已切成两页');
+
+      const fresh = await api.book(bookId);
+      const next = fresh.book.pages.find((p) => p.status !== 'done');
+      location.hash = next ? `#/edit/${bookId}/${next.id}` : `#/book/${bookId}`;
+    } catch (err) {
+      toast(err.message || '切分失败', 3500);
+    } finally {
+      working = false;
+      idle();
+    }
+  }
+
+  function rotate() {
+    base = rotateCanvas(base, 1);
+    corners = rotateCorners(corners, 1);
+    paintBase();
+    syncOverlay();
+    schedulePreview();
+  }
+
+  function resetCorners() {
+    corners = fullCorners.slice();
+    paintOverlay();
+    schedulePreview();
+  }
+
+  // -------- 事件
+
+  const onKey = (event) => {
+    if (event.target.matches('input, select, textarea')) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      confirmPage();
+    } else if (event.key === 'ArrowRight') {
+      goSkip();
+    } else if (event.key === 'Escape') {
+      location.hash = `#/book/${bookId}`;
+    } else if (event.key === 'ArrowLeft') {
+      const prev = pages[index - 1];
+      if (prev) location.hash = `#/edit/${bookId}/${prev.id}`;
+    }
+  };
+
+  const onResize = () => syncOverlay();
+
+  overlay.addEventListener('pointerdown', onHandleDown);
+  overlay.addEventListener('pointermove', onHandleMove);
+  overlay.addEventListener('pointerup', onHandleUp);
+  overlay.addEventListener('pointercancel', onHandleUp);
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('resize', onResize);
+
+  // 处理页会被反复进入，按钮是同一批 DOM，所以每个监听都要能被拆掉
+  const binds = [];
+  const on = (target, type, handler) => {
+    target.addEventListener(type, handler);
+    binds.push(() => target.removeEventListener(type, handler));
+  };
+
+  on($('btn-ed-confirm'), 'click', confirmPage);
+  on($('btn-ed-skip'), 'click', goSkip);
+  on($('btn-ed-rotate'), 'click', rotate);
+  on($('btn-ed-reset'), 'click', resetCorners);
+  on($('btn-ed-split'), 'click', splitPage);
+  on($('btn-ed-back'), 'click', () => {
+    location.hash = `#/book/${bookId}`;
+  });
+  on($('ed-bright'), 'input', (event) => {
+    brightness = Number(event.target.value);
+    $('ed-bright-val').textContent = String(brightness);
+    schedulePreview();
+  });
+  document.querySelectorAll('#ed-filter .chip').forEach((chip) => {
+    on(chip, 'click', () => {
+      filter = chip.dataset.filter;
+      paintChips();
+      schedulePreview();
+    });
+  });
+
+  return () => {
+    clearTimeout(previewTimer);
+    previewToken += 1;
+    binds.forEach((fn) => fn());
+    window.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', onResize);
+    overlay.removeEventListener('pointerdown', onHandleDown);
+    overlay.removeEventListener('pointermove', onHandleMove);
+    overlay.removeEventListener('pointerup', onHandleUp);
+    overlay.removeEventListener('pointercancel', onHandleUp);
+  };
+}

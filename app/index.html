@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f6f4">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>OpenScan2EBook</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<!-- 登录 -->
+<section id="view-login" class="view">
+  <form id="login-form" class="login-card">
+    <h1>OpenScan2EBook</h1>
+    <p class="muted">输入访问口令。口令写在服务启动窗口里，也存在 <code>books/.access</code>。</p>
+    <input id="login-pass" type="password" inputmode="numeric" autocomplete="current-password" placeholder="访问口令" required>
+    <button class="primary" type="submit">进入</button>
+    <p id="login-err" class="err"></p>
+    <p class="muted small">手机第一次用：先 <a href="/ca.crt">下载证书</a> 并在系统里装成“受信任的根证书”，否则浏览器不允许开摄像头。</p>
+  </form>
+</section>
+
+<!-- 书本列表 -->
+<section id="view-library" class="view">
+  <header class="bar">
+    <div class="brand">OpenScan2EBook</div>
+    <div class="net"><span id="net-dot" class="dot"></span><span id="net-text">已连接</span></div>
+    <div class="bar-actions">
+      <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置">⚙</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="page-head">
+      <h1>我的书 <span id="book-count" class="muted"></span></h1>
+      <button id="btn-new" class="primary">＋ 新建书本</button>
+    </div>
+    <div id="book-grid" class="book-grid"></div>
+    <div id="lib-empty" class="empty" hidden>
+      <p>还没有书。</p>
+      <p class="muted">先新建一本书，然后开始拍。</p>
+    </div>
+  </main>
+</section>
+
+<!-- 拍照 -->
+<section id="view-capture" class="view capture">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="guide-canvas"></canvas>
+
+  <header class="cap-top">
+    <button id="btn-cap-back" class="icon-btn" aria-label="返回">‹</button>
+    <div class="cap-title">
+      <strong id="cap-name">书名</strong>
+      <span id="cap-count" class="muted">0 页</span>
+    </div>
+    <div class="bar-actions">
+      <button id="btn-flip" class="icon-btn" title="切换摄像头" aria-label="切换摄像头">⟳</button>
+    </div>
+  </header>
+
+  <div class="guide-chips" id="guide-chips">
+    <button class="chip" data-aspect="0.75">3:4</button>
+    <button class="chip" data-aspect="0.7071">A4</button>
+    <button class="chip" data-aspect="0.6667">2:3</button>
+    <button class="chip" data-aspect="1">1:1</button>
+  </div>
+
+  <div id="cap-hint" class="cap-hint">把整页书放进框里，尽量压平</div>
+
+  <footer class="cap-bottom">
+    <div id="filmstrip" class="filmstrip"></div>
+    <div class="shutter-row">
+      <button id="btn-import" class="ghost" title="从相册导入">导入</button>
+      <button id="btn-shutter" class="shutter" aria-label="拍照"></button>
+      <button id="btn-done" class="ghost strong">完成</button>
+    </div>
+    <input id="file-import" type="file" accept="image/*" multiple hidden>
+  </footer>
+</section>
+
+<!-- 书本详情 -->
+<section id="view-book" class="view">
+  <header class="bar">
+    <button id="btn-book-back" class="icon-btn" aria-label="返回">‹</button>
+    <div class="cap-title">
+      <strong id="book-name">书名</strong>
+      <span id="book-progress" class="muted"></span>
+    </div>
+    <div class="bar-actions">
+      <button id="btn-book-shoot" class="primary small">继续拍</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="page-head">
+      <h1 id="book-h1">页面</h1>
+      <div class="btn-row">
+        <button id="btn-export" class="primary" hidden>导出 PDF</button>
+        <button id="btn-book-delete" class="danger">删除本书</button>
+      </div>
+    </div>
+    <div id="page-grid" class="page-grid"></div>
+    <div id="book-empty" class="empty" hidden>
+      <p>这本书还没有页面。</p>
+      <p class="muted">点右上角“继续拍”开始。</p>
+    </div>
+  </main>
+</section>
+
+<!-- 处理页 -->
+<section id="view-editor" class="view editor">
+  <header class="bar">
+    <button id="btn-ed-back" class="icon-btn" aria-label="返回">‹</button>
+    <div class="cap-title">
+      <strong id="ed-title">处理</strong>
+      <span id="ed-sub" class="muted"></span>
+    </div>
+    <div class="bar-actions">
+      <button id="btn-ed-skip" class="ghost">跳过</button>
+      <button id="btn-ed-confirm" class="primary">确认，下一张</button>
+    </div>
+  </header>
+
+  <main class="ed-body">
+    <div class="ed-stage" id="ed-stage">
+      <canvas id="ed-base"></canvas>
+      <svg id="ed-overlay" class="ed-overlay" xmlns="http://www.w3.org/2000/svg">
+        <polygon id="ed-poly" points=""></polygon>
+        <g id="ed-handles"></g>
+      </svg>
+      <div id="ed-busy" class="ed-busy" hidden>处理中…</div>
+    </div>
+
+    <aside class="ed-side">
+      <div class="ed-group">
+        <label class="ed-label">滤镜</label>
+        <div class="chips" id="ed-filter">
+          <button class="chip" data-filter="original">原图</button>
+          <button class="chip" data-filter="enhance">增强</button>
+          <button class="chip" data-filter="bw">黑白</button>
+        </div>
+      </div>
+
+      <div class="ed-group">
+        <label class="ed-label">去阴影 / 亮度 <span id="ed-bright-val" class="muted">0</span></label>
+        <input id="ed-bright" type="range" min="-40" max="40" step="5" value="0">
+      </div>
+
+      <div class="ed-group">
+        <label class="ed-label">预览</label>
+        <div class="ed-preview"><canvas id="ed-preview"></canvas></div>
+        <div id="ed-size" class="muted small"></div>
+      </div>
+
+      <div class="ed-group btn-row wrap">
+        <button id="btn-ed-rotate" class="ghost">旋转 90°</button>
+        <button id="btn-ed-reset" class="ghost">重置四角</button>
+        <button id="btn-ed-split" class="ghost">切成两页</button>
+      </div>
+
+      <p class="muted small">← → 切页 · Enter 确认 · 拖动四角微调</p>
+    </aside>
+  </main>
+</section>
+
+<!-- 新建书本 -->
+<dialog id="dlg-new" class="dlg">
+  <form method="dialog" id="new-form">
+    <h2>新建书本</h2>
+    <label>书名
+      <input id="new-name" type="text" maxlength="80" required>
+    </label>
+    <label>开本
+      <select id="new-aspect">
+        <option value="0.75" selected>3:4 竖版</option>
+        <option value="0.7071">A4</option>
+        <option value="0.6667">2:3 竖版（32 开）</option>
+        <option value="0.6944">16 开</option>
+        <option value="1">1:1 方图</option>
+      </select>
+    </label>
+    <label>默认滤镜
+      <select id="new-filter">
+        <option value="enhance" selected>增强</option>
+        <option value="original">原图</option>
+        <option value="bw">黑白</option>
+      </select>
+    </label>
+    <div class="dlg-actions">
+      <button value="cancel" class="ghost">取消</button>
+      <button id="new-ok" value="ok" class="primary">创建并开始拍</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 导出 -->
+<dialog id="dlg-export" class="dlg">
+  <form method="dialog" id="export-form">
+    <h2>导出 PDF</h2>
+    <label>纸张
+      <select id="ex-paper">
+        <option value="a4" selected>A4 统一（推荐）</option>
+        <option value="original">逐页原始尺寸</option>
+      </select>
+    </label>
+    <label>质量
+      <select id="ex-quality">
+        <option value="draft">草稿（小、快）</option>
+        <option value="standard" selected>标准</option>
+        <option value="high">高清（大、慢）</option>
+      </select>
+    </label>
+    <label>文件名
+      <input id="ex-name" type="text">
+    </label>
+    <p id="ex-note" class="muted small"></p>
+    <div class="dlg-actions">
+      <button value="cancel" class="ghost">取消</button>
+      <button id="ex-ok" value="ok" class="primary">开始导出</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 设置 -->
+<dialog id="dlg-settings" class="dlg">
+  <form method="dialog">
+    <h2>设置</h2>
+    <label>默认作者（写进 PDF 属性，可留空）
+      <input id="set-author" type="text" maxlength="60">
+    </label>
+    <label>默认质量
+      <select id="set-quality">
+        <option value="draft">草稿</option>
+        <option value="standard">标准</option>
+        <option value="high">高清</option>
+      </select>
+    </label>
+    <div class="dlg-actions">
+      <button id="btn-logout" class="ghost">退出登录</button>
+      <button value="ok" class="primary">好</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+<div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text">处理中…</span><button id="busy-cancel" class="ghost" hidden>取消</button></div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

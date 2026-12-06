@@ -33,6 +33,12 @@ target/
 dist/
 *.tmp
 
+# 端到端测试的临时物
+_test/downloads/
+_test/chrome-profile/
+_test/shots/
+_test/*.log
+
 # 编辑器 / 系统
 .idea/
 .vscode/

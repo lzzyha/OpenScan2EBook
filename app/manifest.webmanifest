@@ -1,0 +1,12 @@
+{
+  "name": "OpenScan2EBook",
+  "short_name": "Scan2EBook",
+  "description": "手机拍书，电脑处理，导出可阅读的 PDF。数据只在自己家里。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f6f4",
+  "theme_color": "#f6f6f4",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
