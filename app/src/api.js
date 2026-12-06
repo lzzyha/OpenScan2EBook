@@ -58,6 +58,10 @@ export const api = {
   patchPage: (id, pid, data) => call(`/api/books/${id}/pages/${pid}`, { method: 'PATCH', body: data }),
   deletePage: (id, pid) => call(`/api/books/${id}/pages/${pid}`, { method: 'DELETE' }),
   reorder: (id, ids) => call(`/api/books/${id}/order`, { method: 'POST', body: { ids } }),
+
+  ocrGet: (id, pid) => call(`/api/books/${id}/pages/${pid}/ocr`),
+  ocrPut: (id, pid, data) => call(`/api/books/${id}/pages/${pid}/ocr`, { method: 'POST', body: data }),
+  search: (id, q) => call(`/api/books/${id}/search?q=${encodeURIComponent(q)}`),
 };
 
 export const pageImage = (page) => page.pageUrl || page.rawUrl;

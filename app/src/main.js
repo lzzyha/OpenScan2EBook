@@ -7,6 +7,7 @@ import { api, ApiError, pageImage } from './api.js';
 import { initCapture } from './capture.js';
 import { initEditor } from './editor.js';
 import { exportPdf, download, pdfFilename } from './pdfexport.js';
+import { runBookOcr } from './ocrjob.js';
 import { $, toast, busy, idle, busyText, prefs, isDesktop, formatDate, defaultBookName } from './ui.js';
 
 const VIEWS = ['login', 'library', 'book', 'capture', 'editor'];
@@ -149,6 +150,8 @@ async function renderBook(id) {
   $('book-progress').textContent = `${book.doneCount}/${book.pageCount} 已完成`;
   $('btn-export').hidden = !isDesktop();
   $('btn-export').disabled = book.pageCount === 0;
+  syncOcrBar(book);
+  hideSearch();
 
   const grid = $('page-grid');
   grid.replaceChildren();
@@ -187,6 +190,13 @@ async function renderBook(id) {
     });
 
     card.append(img, num, state, del);
+    if (page.ocr) {
+      const tag = document.createElement('span');
+      tag.className = 'ocr-tag';
+      tag.textContent = '文';
+      tag.title = `已识别 ${page.ocrChars} 字`;
+      card.appendChild(tag);
+    }
     card.addEventListener('click', () => {
       location.hash = `#/edit/${id}/${page.id}`;
     });
@@ -223,6 +233,142 @@ async function renderBook(id) {
   }
 }
 
+// ---------------------------------------------------------------- 文字层：识别与检索
+
+let ocrRunning = false;
+let ocrStop = false;
+
+function syncOcrBar(book) {
+  const btn = $('btn-ocr-all');
+  const total = book.pageCount || 0;
+  const done = book.ocrCount || 0;
+  if (ocrRunning) {
+    btn.disabled = false;
+    btn.textContent = '停止';
+    return;
+  }
+  btn.textContent = total && done >= total ? '已全部识别' : done ? `继续识别（${done}/${total}）` : '识别全书';
+  btn.disabled = total === 0 || (total > 0 && done >= total);
+  $('ocr-status').textContent = total ? `${done}/${total} 页有文字层` : '';
+}
+
+async function startOcr() {
+  const book = current.book;
+  if (!book || ocrRunning) return;
+  const btn = $('btn-ocr-all');
+  ocrRunning = true;
+  ocrStop = false;
+  btn.textContent = '停止';
+  btn.disabled = false;
+  $('ocr-status').textContent = '加载识别模型…';
+  try {
+    const res = await runBookOcr({
+      bookId: book.id,
+      pages: book.pages,
+      onProgress: ({ done, total, page, error }) => {
+        $('ocr-status').textContent = error
+          ? `第 ${page.index + 1} 页没认出来，跳过（${done}/${total}）`
+          : `识别中 ${done}/${total} · 第 ${page.index + 1} 页`;
+      },
+      isCancelled: () => ocrStop,
+    });
+    if (ocrStop) toast(`已停止，识别了 ${res.done} 页`);
+    else if (res.failed) toast(`识别完 ${res.done} 页，${res.failed} 页没认出文字`, 3600);
+    else if (res.done) toast(`识别完 ${res.done} 页`);
+    else toast('这些页都已经识别过了');
+  } catch (err) {
+    toast(err.message || '识别失败', 4000);
+  } finally {
+    ocrRunning = false;
+    renderBook(book.id);
+  }
+}
+
+function hideSearch() {
+  const panel = $('search-panel');
+  panel.hidden = true;
+  panel.replaceChildren();
+}
+
+async function doSearch(event) {
+  event?.preventDefault?.();
+  const book = current.book;
+  const q = $('bk-search').value.trim();
+  if (!book || !q) return;
+  if (!book.ocrCount) {
+    toast('这本书还没有文字层，先点「识别全书」');
+    return;
+  }
+  try {
+    renderSearch(book, await api.search(book.id, q));
+  } catch (err) {
+    toast(err.message || '搜索失败', 3500);
+  }
+}
+
+function markText(text, query) {
+  const parts = [];
+  const needle = query.toLowerCase();
+  const low = text.toLowerCase();
+  let at = 0;
+  let hit = low.indexOf(needle);
+  while (hit >= 0) {
+    if (hit > at) parts.push(document.createTextNode(text.slice(at, hit)));
+    const mark = document.createElement('mark');
+    mark.textContent = text.slice(hit, hit + needle.length);
+    parts.push(mark);
+    at = hit + needle.length;
+    hit = low.indexOf(needle, at);
+  }
+  if (at < text.length) parts.push(document.createTextNode(text.slice(at)));
+  return parts;
+}
+
+function renderSearch(book, res) {
+  const panel = $('search-panel');
+  panel.replaceChildren();
+
+  const head = document.createElement('div');
+  head.className = 'search-head';
+  head.textContent = res.hits.length
+    ? `「${res.query}」命中 ${res.matched} 处，在 ${res.hits.length} 页里（共扫过 ${res.scanned} 页）`
+    : `「${res.query}」没搜到（共扫过 ${res.scanned} 页）`;
+  panel.appendChild(head);
+
+  for (const hit of res.hits) {
+    const row = document.createElement('div');
+    row.className = 'hit-row';
+    const num = document.createElement('span');
+    num.className = 'hit-page';
+    num.textContent = `第 ${hit.index + 1} 页`;
+    const text = document.createElement('span');
+    text.className = 'hit-text';
+    text.append(...markText(hit.snippet || '', res.query));
+    row.append(num, text);
+    row.addEventListener('click', () => openHit(book, hit));
+    panel.appendChild(row);
+  }
+  panel.hidden = false;
+}
+
+function openHit(book, hit) {
+  const page = book.pages.find((p) => p.id === hit.id);
+  if (!page) return;
+  $('hit-img').src = pageImage(page);
+  $('hit-marks').replaceChildren(
+    ...hit.boxes.map(([x0, y0, x1, y1]) => {
+      const el = document.createElement('i');
+      el.style.left = `${x0 * 100}%`;
+      el.style.top = `${y0 * 100}%`;
+      el.style.width = `${(x1 - x0) * 100}%`;
+      el.style.height = `${(y1 - y0) * 100}%`;
+      return el;
+    }),
+  );
+  $('hit-tip').textContent = `第 ${hit.index + 1} 页 · ${hit.count} 处命中 · 点任意处关闭`;
+  $('hit-view').hidden = false;
+}
+
 // ---------------------------------------------------------------- 拍照 / 处理
 
 async function renderCapture(bookId) {
@@ -257,6 +403,7 @@ async function runExport() {
   busy(withOcr ? '正在加载识别模型…' : `正在生成 PDF 0/${book.pages.length}`);
   try {
     const blob = await exportPdf({
+      bookId: book.id,
       pages: book.pages,
       paper,
       quality,
@@ -315,6 +462,29 @@ function wireDialogs() {
   });
 
   $('busy-cancel').addEventListener('click', () => cancelExport?.());
+
+  $('btn-ocr-all').addEventListener('click', () => {
+    if (ocrRunning) {
+      ocrStop = true;
+      $('ocr-status').textContent = '正在停下…';
+      return;
+    }
+    startOcr();
+  });
+
+  $('book-search-form').addEventListener('submit', doSearch);
+
+  $('hit-view').addEventListener('click', () => {
+    $('hit-view').hidden = true;
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if ($('hit-view').hidden) return;
+    if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      $('hit-view').hidden = true;
+    }
+  });
 }
 
 function wireButtons() {

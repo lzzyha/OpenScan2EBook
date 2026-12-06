@@ -143,6 +143,105 @@ def media_url(book_id: str, kind: str, page_id: str, stamp: float) -> str:
     return f"/media/{book_id}/{kind}-{page_id}.jpg?v={int(stamp)}"
 
 
+# ---------------------------------------------------------------- 文字层
+
+
+def ocr_path(book_id: str, page_id: str) -> str:
+    return os.path.join(book_dir(book_id), f"ocr-{page_id}.json")
+
+
+def read_ocr(book_id: str, page_id: str) -> dict | None:
+    """读一页的 OCR 结果。字多，单独存文件，不塞进 book.json。"""
+    path = ocr_path(book_id, page_id)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def write_ocr(book_id: str, page_id: str, data: dict) -> None:
+    path = ocr_path(book_id, page_id)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def page_text(data: dict) -> str:
+    """页面的纯文字，优先用识别时拼好的 text。"""
+    text = data.get("text")
+    if isinstance(text, str) and text.strip():
+        return text
+    return "\n".join(str(w.get("text", "")) for w in data.get("words", []))
+
+
+def search_book(book: dict, query: str) -> dict:
+    """在整本书已识别的文字里找查询词，返回每页命中数与归一化方框。
+
+    行框是按整行识别的，所以命中位置按"匹配词在行文里的字符占比"折算成行内一小段，
+    高亮才不会一条整行糊过去。
+    """
+    needle = query.strip().lower()
+    results = []
+    scanned = 0
+    total = 0
+    for index, page in enumerate(book.get("pages", [])):
+        data = read_ocr(book["id"], page["id"])
+        if not data:
+            continue
+        scanned += 1
+        words = data.get("words") or []
+        width = float(data.get("width") or 0) or 1.0
+        height = float(data.get("height") or 0) or 1.0
+
+        boxes = []
+        hits = 0
+        for word in words:
+            text = str(word.get("text", ""))
+            low = text.lower()
+            pos = low.find(needle)
+            if pos < 0 or not needle:
+                continue
+            wx = float(word.get("x", 0))
+            wy = float(word.get("y", 0))
+            ww = float(word.get("width", 0))
+            wh = float(word.get("height", 0))
+            span = max(1, len(text))
+            while pos >= 0:
+                hits += 1
+                if len(boxes) < 60:
+                    x0 = (wx + ww * (pos / span)) / width
+                    x1 = (wx + ww * ((pos + len(needle)) / span)) / width
+                    boxes.append([round(x0, 4), round(wy / height, 4), round(x1, 4), round((wy + wh) / height, 4)])
+                pos = low.find(needle, pos + len(needle))
+
+        text = page_text(data)
+        low = text.lower()
+        at = low.find(needle)
+        if not hits:
+            continue
+        snippet = ""
+        if at >= 0:
+            start = max(0, at - 24)
+            end = min(len(text), at + len(needle) + 24)
+            snippet = ("…" if start else "") + text[start:end].replace("\n", " ") + ("…" if end < len(text) else "")
+        results.append(
+            {
+                "id": page["id"],
+                "index": index,
+                "count": hits,
+                "snippet": snippet,
+                "boxes": boxes,
+            }
+        )
+        total += hits
+    results.sort(key=lambda r: r["index"])
+    return {"query": query.strip(), "hits": results, "matched": total, "scanned": scanned}
+
+
 def public_page(book_id: str, page: dict, index: int) -> dict:
     stamp = page.get("updated") or 0
     out = {
@@ -158,6 +257,8 @@ def public_page(book_id: str, page: dict, index: int) -> dict:
         "updated": stamp,
         "rawUrl": media_url(book_id, "raw", page["id"], stamp),
         "pageUrl": media_url(book_id, "page", page["id"], stamp) if page.get("hasPage") else None,
+        "ocr": bool(page.get("ocr")),
+        "ocrChars": int((page.get("ocr") or {}).get("chars", 0)),
     }
     return out
 
@@ -174,6 +275,7 @@ def public_book(book: dict, detail: bool = False) -> dict:
         "pageCount": len(pages),
         "doneCount": done,
         "cover": media_url(book["id"], "raw", pages[0]["id"], pages[0].get("updated", 0)) if pages else None,
+        "ocrCount": sum(1 for p in pages if p.get("ocr")),
     }
     if detail:
         out["pages"] = [public_page(book["id"], p, i) for i, p in enumerate(pages)]
@@ -402,6 +504,17 @@ class Handler(BaseHTTPRequestHandler):
             if rest == "order" and method == "POST":
                 return self.reorder(book)
 
+            if rest == "search" and method == "GET":
+                q = (query.get("q") or [""])[0]
+                if not q.strip():
+                    return self.error(400, "要先给个查询词")
+                with _lock:
+                    return self.send_json(search_book(book, q[:80]))
+
+            om = re.fullmatch(r"pages/([0-9a-f]{12})/ocr", rest)
+            if om:
+                return self.page_ocr(method, book, om.group(1))
+
             pm = re.fullmatch(r"pages/([0-9a-f]{12})", rest)
             if pm:
                 return self.page_op(method, book, pm.group(1))
@@ -478,6 +591,9 @@ class Handler(BaseHTTPRequestHandler):
                     path = os.path.join(folders, f"{kind}-{page_id}.jpg")
                     if os.path.exists(path):
                         os.remove(path)
+                ocr_file = ocr_path(book["id"], page_id)
+                if os.path.exists(ocr_file):
+                    os.remove(ocr_file)
                 write_book(book)
             return self.send_empty()
 
@@ -496,6 +612,11 @@ class Handler(BaseHTTPRequestHandler):
                     if (query.get("raw") or [""])[0] == "1":
                         with open(os.path.join(folders, f"raw-{page_id}.jpg"), "wb") as fh:
                             fh.write(data)
+                    # 成图换了，旧的文字层坐标就对不上了，作废等重新识别
+                    stale = ocr_path(book["id"], page_id)
+                    if os.path.exists(stale):
+                        os.remove(stale)
+                    page.pop("ocr", None)
                 status = (query.get("status") or [""])[0]
                 if status in ("new", "done"):
                     page["status"] = status
@@ -522,6 +643,66 @@ class Handler(BaseHTTPRequestHandler):
                 write_book(book)
             index = next(i for i, p in enumerate(pages) if p["id"] == page_id)
             return self.send_json({"page": public_page(book["id"], page, index)})
+
+        return self.error(405, "method not allowed")
+
+    def page_ocr(self, method: str, book: dict, page_id: str) -> None:
+        """一页的文字层：读 / 存 / 删。识别在前端跑，服务端只负责落盘。"""
+        pages = book.setdefault("pages", [])
+        page = next((p for p in pages if p["id"] == page_id), None)
+        if not page:
+            return self.error(404, "页面不存在")
+
+        if method == "GET":
+            data = read_ocr(book["id"], page_id)
+            if not data:
+                return self.error(404, "这页还没识别")
+            return self.send_json({"ocr": data})
+
+        if method == "DELETE":
+            with _lock:
+                path = ocr_path(book["id"], page_id)
+                if os.path.exists(path):
+                    os.remove(path)
+                page.pop("ocr", None)
+                write_book(book)
+            return self.send_empty()
+
+        if method == "POST":
+            data = self.json_body()
+            words = data.get("words")
+            width = data.get("width")
+            height = data.get("height")
+            if not isinstance(words, list) or not isinstance(width, (int, float)) or not isinstance(height, (int, float)):
+                return self.error(400, "words / width / height 不齐")
+            if len(words) > 20000:
+                return self.error(400, "词太多了，不像一页")
+            clean = []
+            for w in words:
+                if not isinstance(w, dict) or not isinstance(w.get("text"), str):
+                    continue
+                clean.append(
+                    {
+                        "text": w["text"][:200],
+                        "x": float(w.get("x", 0)),
+                        "y": float(w.get("y", 0)),
+                        "width": float(w.get("width", 0)),
+                        "height": float(w.get("height", 0)),
+                        "confidence": float(w.get("confidence", 1)),
+                    }
+                )
+            payload = {
+                "width": float(width),
+                "height": float(height),
+                "words": clean,
+                "text": (data.get("text") if isinstance(data.get("text"), str) else "\n".join(w["text"] for w in clean))[:200000],
+                "at": time.time(),
+            }
+            with _lock:
+                write_ocr(book["id"], page_id, payload)
+                page["ocr"] = {"at": payload["at"], "chars": len(payload["text"])}
+                write_book(book)
+            return self.send_json({"ok": True, "chars": len(payload["text"]), "words": len(clean)})
 
         return self.error(405, "method not allowed")
 

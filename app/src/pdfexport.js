@@ -5,7 +5,7 @@
 
 import init, { PdfBuilder } from '../vendor/docscan/docscan.js';
 import { fitCanvas, bitmapFromUrl } from './imageops.js';
-import { pageImage } from './api.js';
+import { api, pageImage } from './api.js';
 import { recognize, warmOcr } from './ocr.js';
 
 export const QUALITY = {
@@ -16,7 +16,7 @@ export const QUALITY = {
 
 export const MARGIN_PT = 18;
 
-export async function exportPdf({ pages, paper = 'a4', quality = 'standard', title = '', ocr = false, onProgress, isCancelled }) {
+export async function exportPdf({ bookId, pages, paper = 'a4', quality = 'standard', title = '', ocr = false, onProgress, isCancelled }) {
   await init();
   const cfg = QUALITY[quality] || QUALITY.standard;
   const builder = new PdfBuilder(paper, MARGIN_PT, cfg.jpeg, title || null);
@@ -35,11 +35,36 @@ export async function exportPdf({ pages, paper = 'a4', quality = 'standard', tit
 
       let text = null;
       if (ocr) {
-        const res = await recognize(canvas, {
-          onProgress: (line, lines) => onProgress?.(i + 1, pages.length, `第 ${i + 1} 页识别中 ${line}/${lines} 行`),
-        });
-        if (res.words.length) {
-          text = JSON.stringify({ words: res.words, width: res.width, height: res.height });
+        // 已经识别过的页直接取服务端存的文字，导出就是秒出；没识别过的才现场跑一遍
+        if (page.ocr) {
+          try {
+            const stored = await api.ocrGet(bookId, page.id);
+            if (stored?.ocr?.words?.length) {
+              text = JSON.stringify({
+                words: stored.ocr.words,
+                width: stored.ocr.width,
+                height: stored.ocr.height,
+              });
+            }
+          } catch {
+            text = null;
+          }
+        }
+        if (!text) {
+          const res = await recognize(canvas, {
+            onProgress: (line, lines) => onProgress?.(i + 1, pages.length, `第 ${i + 1} 页识别中 ${line}/${lines} 行`),
+          });
+          if (res.words.length) {
+            text = JSON.stringify({ words: res.words, width: res.width, height: res.height });
+            // 顺手存下来，下次导出和全书检索都能直接用
+            api
+              .ocrPut(bookId, page.id, { words: res.words, width: res.width, height: res.height, text: res.text })
+              .then(() => {
+                page.ocr = true;
+                page.ocrChars = res.text.length;
+              })
+              .catch(() => {});
+          }
         }
       }
 

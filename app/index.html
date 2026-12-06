@@ -110,6 +110,15 @@
         <button id="btn-book-delete" class="danger">删除本书</button>
       </div>
     </div>
+    <div class="book-tools">
+      <form id="book-search-form" class="search-box">
+        <input id="bk-search" type="search" placeholder="在书里搜文字（先识别）" autocomplete="off">
+        <button class="ghost" type="submit">搜</button>
+      </form>
+      <button id="btn-ocr-all" class="ghost">识别全书</button>
+      <span id="ocr-status" class="muted small"></span>
+    </div>
+    <div id="search-panel" class="search-panel" hidden></div>
     <div id="page-grid" class="page-grid"></div>
     <div id="book-empty" class="empty" hidden>
       <p>这本书还没有页面。</p>
@@ -117,6 +126,15 @@
     </div>
   </main>
 </section>
+
+<!-- 搜索结果看图（命中处高亮） -->
+<div id="hit-view" class="hit-view" hidden>
+  <div class="hit-box">
+    <img id="hit-img" alt="">
+    <div id="hit-marks" class="hit-marks"></div>
+  </div>
+  <div class="hit-tip" id="hit-tip">点任意处关闭</div>
+</div>
 
 <!-- 处理页 -->
 <section id="view-editor" class="view editor">

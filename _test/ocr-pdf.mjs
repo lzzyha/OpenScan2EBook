@@ -100,6 +100,10 @@ await wait(`/已生成|失败|取消/.test(document.getElementById('toast').text
 log('导出结果', await ev(`document.getElementById('toast').textContent`));
 log('耗时', `${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
+if (!existsSync(OUT)) {
+  // 下载是异步落盘的，给它几秒
+  for (let i = 0; i < 40 && !existsSync(OUT); i += 1) await sleep(250);
+}
 if (!existsSync(OUT)) throw new Error('没拿到 ocr.pdf');
 const buf = readFileSync(OUT);
 
