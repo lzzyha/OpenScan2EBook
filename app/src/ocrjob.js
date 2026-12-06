@@ -22,6 +22,7 @@ export async function runBookOcr({ bookId, pages, batchSize = 4, onProgress, isC
   let failed = 0;
   for (const page of todo) {
     if (isCancelled?.()) break;
+    const started = performance.now();
     try {
       const bitmap = await bitmapFromUrl(pageImage(page));
       const canvas = fitCanvas(bitmap, bitmap.width, bitmap.height, JOB_EDGE);
@@ -40,10 +41,24 @@ export async function runBookOcr({ bookId, pages, batchSize = 4, onProgress, isC
       } else {
         failed += 1;
       }
-      onProgress?.({ done, failed, total: todo.length, page, lines: result.words.length });
+      onProgress?.({
+        done,
+        failed,
+        total: todo.length,
+        page,
+        lines: result.words.length,
+        ms: Math.round(performance.now() - started),
+      });
     } catch (err) {
       failed += 1;
-      onProgress?.({ done, failed, total: todo.length, page, error: err });
+      onProgress?.({
+        done,
+        failed,
+        total: todo.length,
+        page,
+        error: err,
+        ms: Math.round(performance.now() - started),
+      });
     }
     // 让出主线程；处理完一批再歇久一点，别把界面卡成幻灯片
     await new Promise((r) => setTimeout(r, done % batchSize === 0 ? 250 : 0));

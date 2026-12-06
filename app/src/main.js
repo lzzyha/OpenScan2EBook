@@ -261,20 +261,23 @@ async function startOcr() {
   btn.textContent = '停止';
   btn.disabled = false;
   $('ocr-status').textContent = '加载识别模型…';
+  let spent = 0;
   try {
     const res = await runBookOcr({
       bookId: book.id,
       pages: book.pages,
-      onProgress: ({ done, total, page, error }) => {
+      onProgress: ({ done, total, page, error, ms }) => {
+        spent += ms || 0;
+        const scale = done ? ` · 均 ${(spent / done / 1000).toFixed(1)}s/页` : '';
         $('ocr-status').textContent = error
-          ? `第 ${page.index + 1} 页没认出来，跳过（${done}/${total}）`
-          : `识别中 ${done}/${total} · 第 ${page.index + 1} 页`;
+          ? `第 ${page.index + 1} 页没认出来，跳过（${done}/${total}${scale}）`
+          : `识别中 ${done}/${total} · 第 ${page.index + 1} 页 · 这页 ${((ms || 0) / 1000).toFixed(1)}s${scale}`;
       },
       isCancelled: () => ocrStop,
     });
     if (ocrStop) toast(`已停止，识别了 ${res.done} 页`);
-    else if (res.failed) toast(`识别完 ${res.done} 页，${res.failed} 页没认出文字`, 3600);
-    else if (res.done) toast(`识别完 ${res.done} 页`);
+    else if (res.failed) toast(`识别完 ${res.done} 页（均 ${(spent / Math.max(1, res.done + res.failed) / 1000).toFixed(1)}s/页），${res.failed} 页没认出文字`, 4200);
+    else if (res.done) toast(`识别完 ${res.done} 页 · 均 ${(spent / res.done / 1000).toFixed(1)}s/页`, 3600);
     else toast('这些页都已经识别过了');
   } catch (err) {
     toast(err.message || '识别失败', 4000);
