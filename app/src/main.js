@@ -63,6 +63,7 @@ async function router() {
     if (head === 'back' || head === undefined) return renderLibrary();
     if (head === 'book' && a) return renderBook(a);
     if (head === 'capture' && a) return renderCapture(a);
+    if (head === 'retake' && a && b) return renderCapture(a, b);
     if (head === 'edit' && a && b) return renderEditor(a, b);
     return renderLibrary();
   } catch (err) {
@@ -375,9 +376,9 @@ function openHit(book, hit) {
 
 // ---------------------------------------------------------------- 拍照 / 处理
 
-async function renderCapture(bookId) {
+async function renderCapture(bookId, retakePageId) {
   show('capture');
-  cleanup = await initCapture(bookId);
+  cleanup = await initCapture(bookId, { retakePageId });
 }
 
 async function renderEditor(bookId, pageId) {

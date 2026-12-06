@@ -394,6 +394,20 @@ code { background: rgba(0,0,0,.06); padding: 1px 4px; border-radius: 4px; font-s
 /* 动作按钮排成两列，留出内边距，别贴着浏览器右边框 */
 .ed-side .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ed-side .btn-row button { padding: 9px 12px; height: auto; width: 100%; }
+.ed-side .btn-row button[disabled] { opacity: .55; cursor: default; }
+
+/* 找边提示：就挂在按钮下面一行，别抢视线 */
+.edge-hint {
+  font-size: 12px; line-height: 1.5;
+  color: var(--muted);
+  margin: -8px 0 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+.edge-hint[data-kind="busy"] { color: var(--fg); }
+.edge-hint[data-kind="ok"] { color: #1a7f4b; background: rgba(26,127,75,.10); }
+.edge-hint[data-kind="warn"] { color: #9a5b00; background: rgba(180,120,0,.12); }
 .ed-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chips .chip {

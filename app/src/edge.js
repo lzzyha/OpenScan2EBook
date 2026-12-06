@@ -8,6 +8,8 @@
  * 加载失败或结果不可信时返回 null，调用方自己退回经典算法。
  */
 
+import { applyLook, detect, fitCanvas } from './imageops.js';
+
 const SIZE = 256;
 const THRESHOLD = 0.3;
 const PEAK_MIN = 0.5;
@@ -177,3 +179,40 @@ export function warmEdge() {
 }
 
 export const edgeReady = () => sessionPromise !== null;
+
+/**
+ * 找页边的三步走：AI 原图 → AI 去阴影后 → 经典边缘检测。
+ * 单靠第一步命中率不够（暗光、阴影、浅底浅边都会失手），所以依次兜底，
+ * 谁先给出结果就用谁。onStep(第几次, 共几次) 用于界面上报进度。
+ */
+export async function findQuad(source, { onStep } = {}) {
+  const notify = (n) => {
+    try {
+      onStep?.(n, 3);
+    } catch {}
+  };
+
+  notify(1);
+  let quad = await detectEdges(source);
+  if (quad) return { quad, attempt: 1 };
+
+  notify(2);
+  try {
+    const small = fitCanvas(source, source.width, source.height, 1200);
+    const looked = await applyLook(small, 'enhance', 0);
+    quad = await detectEdges(looked);
+    if (quad) return { quad, attempt: 2 };
+  } catch {
+    // 滤镜跑不了就当这一步没有
+  }
+
+  notify(3);
+  try {
+    quad = await detect(source);
+    if (quad) return { quad, attempt: 3 };
+  } catch {
+    // 同上
+  }
+
+  return null;
+}

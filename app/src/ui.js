@@ -45,6 +45,11 @@ export const prefs = {
       localStorage.setItem(`ose.${key}`, JSON.stringify(value));
     } catch {}
   },
+  del(key) {
+    try {
+      localStorage.removeItem(`ose.${key}`);
+    } catch {}
+  },
 };
 
 export const isDesktop = () => window.matchMedia('(min-width: 900px)').matches;

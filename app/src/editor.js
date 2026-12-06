@@ -16,7 +16,7 @@ import {
   rotateCorners,
   rotateCanvas,
 } from './imageops.js';
-import { detectEdges, warmEdge } from './edge.js';
+import { warmEdge, findQuad } from './edge.js';
 import { $, toast, busy, idle, prefs } from './ui.js';
 
 const WORK_EDGE = 2400;
@@ -48,6 +48,16 @@ export async function initEditor(bookId, pageId) {
   const preview = $('ed-preview');
   const lightbox = $('ed-lightbox');
   const lightCanvas = $('ed-lightbox-canvas');
+  const edgeHint = $('ed-edge-hint');
+  const EDGE_STEPS = ['原图', '去阴影后', '经典边缘'];
+
+  /** 按钮下方那行提示：找边进度、用第几次、成没成。 */
+  function setEdgeHint(text, kind = '') {
+    if (!edgeHint) return;
+    edgeHint.hidden = !text;
+    edgeHint.textContent = text || '';
+    edgeHint.dataset.kind = kind;
+  }
 
   let base = null;
   let corners = Array.isArray(page.corners) && page.corners.length === 8 ? page.corners.slice() : null;
@@ -66,8 +76,7 @@ export async function initEditor(bookId, pageId) {
   let autoRan = false;
 
   $('ed-title').textContent = book.name;
-  const subBase = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
-  $('ed-sub').textContent = subBase;
+  $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
   $('ed-bright').value = String(brightness);
   $('ed-bright-val').textContent = String(brightness);
   paintChips();
@@ -112,13 +121,17 @@ export async function initEditor(bookId, pageId) {
   }
 
   /**
-   * 找出来的四边形得像"页面"：太小说明认到了字块，贴着整幅说明本来就已经裁好了，
-   * 这两种都不动。宁可不动，也别把一张好页改坏。
+   * 找出来的四边形得像"页面"。
+   * strict 给自动找边用：太小（多半认到字块）或贴着整幅（本来就裁好了）都不动，
+   * 宁可不动，也别把一张好页改坏；手动点按钮时放宽，只要不跑到画面外就认。
    */
-  function plausiblePage(q) {
+  function checkQuad(q, strict) {
+    if (q.some((value) => value < -0.02 || value > 1.02)) return { ok: false, reason: '框跑到画面外了' };
     const area = quadArea(q);
-    if (area < 0.45 || area > 0.985) return false;
-    return q.every((value) => value >= -0.02 && value <= 1.02);
+    if (strict && area > 0.985) return { ok: false, reason: '页边就是满幅，保持不变' };
+    if (strict && area < 0.45) return { ok: false, reason: '只认出中间一块，保持不变' };
+    if (area < 0.05) return { ok: false, reason: '认出来的框太小，保持不变' };
+    return { ok: true };
   }
 
   /**
@@ -136,29 +149,25 @@ export async function initEditor(bookId, pageId) {
     // 让首屏预览先出来，别和它抢主线程
     await new Promise((resolve) => setTimeout(resolve, 300));
     if (userTouched || working) return;
-    const note = (text) => {
-      const el = $('ed-sub');
-      if (el && el.textContent.startsWith(subBase)) el.textContent = text ? `${subBase} · ${text}` : subBase;
-    };
-    note('自动找边…');
+    setEdgeHint('自动找边…', 'busy');
     try {
-      const quad = (await detectEdges(base)) || (await detect(base));
-      if (!quad || userTouched || working || drag) {
-        note('');
+      const found = await findQuad(base, { onStep: (n) => setEdgeHint(`自动找边：第 ${n}/3 次（${EDGE_STEPS[n - 1]}）…`, 'busy') });
+      if (!found || userTouched || working || drag) {
+        setEdgeHint('没找到明显页边（可能这页已经是整页），要再试可点「AI 找边」', '');
         return;
       }
-      if (!plausiblePage(quad)) {
-        note('');
+      const check = checkQuad(found.quad, true);
+      if (!check.ok) {
+        setEdgeHint(check.reason, '');
         return;
       }
-      corners = quad.map((value) => Math.min(1, Math.max(0, value)));
+      corners = found.quad.map((value) => Math.min(1, Math.max(0, value)));
       paintOverlay();
       schedulePreview();
       markDirty();
-      note('已自动找边');
-      toast('已自动找边，不满意点「重置」', 2600);
+      setEdgeHint(`已自动找边（第 ${found.attempt} 次：${EDGE_STEPS[found.attempt - 1]}），不满意点「重置四角」`, 'ok');
     } catch {
-      note('');
+      setEdgeHint('');
       // 模型没起来或者这一帧太糊，就当没发生过
     } finally {
       prefs.set(stamp, Date.now());
@@ -405,22 +414,34 @@ export async function initEditor(bookId, pageId) {
     if (working) return;
     userTouched = true;
     working = true;
-    busy('正在找页边…');
+    const btn = $('btn-ed-auto');
+    btn?.setAttribute('disabled', '');
+    setEdgeHint('AI 找边：第 1/3 次（原图）…', 'busy');
     try {
-      const quad = (await detectEdges(base)) || (await detect(base));
-      if (!quad) {
+      const found = await findQuad(base, {
+        onStep: (n) => setEdgeHint(`AI 找边：第 ${n}/3 次（${EDGE_STEPS[n - 1]}）…`, 'busy'),
+      });
+      if (!found) {
+        setEdgeHint('原图、去阴影、经典边缘都没找到页边，拖一下四角手动框', 'warn');
         toast('没找到页边，手动拖四角吧', 3000);
         return;
       }
-      corners = quad;
+      const check = checkQuad(found.quad, false);
+      if (!check.ok) {
+        setEdgeHint(check.reason, 'warn');
+        return;
+      }
+      corners = found.quad;
       paintOverlay();
       schedulePreview();
       markDirty();
-      toast('已吸附到页面边缘');
+      setEdgeHint(`已吸附到页面边缘（第 ${found.attempt} 次：${EDGE_STEPS[found.attempt - 1]}）`, 'ok');
     } catch (err) {
+      setEdgeHint('找边失败，拖一下四角手动框', 'warn');
       toast(err.message || '找边失败', 3000);
     } finally {
       working = false;
+      btn?.removeAttribute('disabled');
       idle();
     }
   }
@@ -527,6 +548,9 @@ export async function initEditor(bookId, pageId) {
   on($('btn-ed-confirm'), 'click', confirmPage);
   on($('btn-ed-skip'), 'click', goSkip);
   on($('btn-ed-auto'), 'click', autoDetect);
+  on($('btn-ed-retake'), 'click', () => {
+    location.hash = `#/retake/${bookId}/${pageId}`;
+  });
   on($('btn-ed-rotate'), 'click', rotate);
   on($('btn-ed-reset'), 'click', resetCorners);
   on($('btn-ed-split'), 'click', splitPage);

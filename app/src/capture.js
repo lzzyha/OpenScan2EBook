@@ -7,7 +7,7 @@
 
 import { api } from './api.js';
 import { fitCanvas, toBlob, canvasOf } from './imageops.js';
-import { detectEdges, warmEdge } from './edge.js';
+import { findQuad, warmEdge } from './edge.js';
 import { $, toast, prefs } from './ui.js';
 
 const MAX_EDGE = 2600;
@@ -16,13 +16,17 @@ const CORNER_HIT = 44;
 
 const fullCorners = [0, 0, 1, 0, 1, 1, 0, 1];
 
-export async function initCapture(bookId) {
+export async function initCapture(bookId, options = {}) {
   const { book } = await api.book(bookId);
 
   const video = $('cam');
   const overlay = $('guide-canvas');
   const filmstrip = $('filmstrip');
   const hint = $('cap-hint');
+
+  // 重拍模式：只拍一张，拍完整页替换掉原来那页
+  const retakeAt = options.retakePageId ? book.pages.findIndex((p) => p.id === options.retakePageId) : -1;
+  const retake = retakeAt >= 0 ? { pageId: options.retakePageId, index: retakeAt } : null;
 
   let pages = book.pages.slice();
   let aspect = ASPECTS.includes(book.aspect) ? book.aspect : 0.75;
@@ -32,6 +36,7 @@ export async function initCapture(bookId) {
   let started = false;
   let queue = [];
   let uploading = false;
+  let replacing = false;
   let wakeLock = null;
 
   let box = null; // {x,y,w,h} 单位是 overlay 的 CSS 像素
@@ -40,7 +45,27 @@ export async function initCapture(bookId) {
   let framing = false; // AI 框选正在跑
   let animRaf = 0;
 
-  $('cap-name').textContent = book.name;
+  const hintDefault = hint.textContent;
+
+  if (retake) {
+    mode = 'single'; // 重拍就是一页，不切双页
+    $('mode-chips').hidden = true;
+    $('aspect-chips').hidden = true;
+    $('btn-import').hidden = true;
+    filmstrip.hidden = true;
+    $('btn-done').textContent = '取消重拍';
+    hint.textContent = '重拍这一页：按快门即替换，返回则不改';
+  } else {
+    // 这几个 DOM 是复用的，从重拍页出来得还原
+    $('mode-chips').hidden = false;
+    $('aspect-chips').hidden = false;
+    $('btn-import').hidden = false;
+    filmstrip.hidden = false;
+    $('btn-done').textContent = '完成';
+    hint.textContent = hintDefault;
+  }
+
+  $('cap-name').textContent = retake ? `${book.name} · 重拍第 ${retake.index + 1} 页` : book.name;
   paintChips();
   updateCount();
   renderStrip();
@@ -186,9 +211,10 @@ export async function initCapture(bookId) {
   function resetBox() {
     const { x: VX, y: VY, w: VW, h: VH } = bounds();
     if (!VW || !VH) return;
-    const saved = prefs.get(`guideBox.${mode}`);
+    // 重拍不沿用上次的框：从"居中、占九成高"开始，重新拍整页更稳
+    const saved = retake ? null : prefs.get(`guideBox.${mode}`);
     const ratio = targetRatio();
-    let h = VH * 0.55;
+    let h = VH * (retake ? 0.9 : 0.55);
     let w = h * ratio;
     if (w > VW * 0.94) {
       w = VW * 0.94;
@@ -209,7 +235,7 @@ export async function initCapture(bookId) {
 
   function saveBox() {
     const { x: VX, y: VY, w: VW, h: VH } = bounds();
-    if (!box || !VW || !VH) return;
+    if (retake || !box || !VW || !VH) return;
     prefs.set(`guideBox.${mode}`, {
       cx: (box.x + box.w / 2 - VX) / VW,
       cy: (box.y + box.h / 2 - VY) / VH,
@@ -322,11 +348,12 @@ export async function initCapture(bookId) {
       warmEdge();
       const small = canvasOf(720, Math.round((720 * video.videoHeight) / video.videoWidth));
       small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
-      const quad = await detectEdges(small);
-      if (!quad) {
+      const found = await findQuad(small, { onStep: (n) => setAutoBusy(true, n) });
+      if (!found) {
         toast('这一帧没认出页面，稳住手机再点一次', 3000);
         return;
       }
+      const quad = found.quad;
       const toCss = (nx, ny) => [view.x + nx * view.w, view.y + ny * view.h];
       const pts = [0, 1, 2, 3].map((i) => toCss(quad[i * 2], quad[i * 2 + 1]));
       const xs = pts.map((p) => p[0]);
@@ -375,12 +402,12 @@ export async function initCapture(bookId) {
     animRaf = requestAnimationFrame(step);
   }
 
-  function setAutoBusy(busy) {
+  function setAutoBusy(busy, step = 0) {
     const btn = $('btn-auto-frame');
     if (!btn) return;
     btn.classList.toggle('busy', busy);
     btn.setAttribute('aria-busy', String(busy));
-    btn.textContent = busy ? '识别中…' : 'AI 框选';
+    btn.textContent = busy ? `识别中 ${step || 1}/3…` : 'AI 框选';
   }
 
   // -------- 预览坐标（CSS 像素）→ 照片像素坐标的比例映射
@@ -414,6 +441,11 @@ export async function initCapture(bookId) {
     const crop = canvasOf(sw * k, sh * k);
     crop.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
 
+    if (retake) {
+      await replacePage(await toBlob(crop, 0.9));
+      return;
+    }
+
     if (mode === 'double') {
       const half = Math.round(crop.width / 2);
       const left = canvasOf(half, crop.height);
@@ -425,6 +457,37 @@ export async function initCapture(bookId) {
     } else {
       enqueue(await toBlob(crop, 0.9));
     }
+  }
+
+  // -------- 重拍：一张替换掉原来那页
+
+  async function replacePage(blob) {
+    if (replacing) return;
+    replacing = true;
+    setShutterBusy(true);
+    try {
+      // raw=1 换掉原图（服务端会顺手删掉这页的旧文字层），四角归满幅、状态回待处理
+      await api.putPage(bookId, retake.pageId, blob, { raw: true, status: 'new' });
+      await api.patchPage(bookId, retake.pageId, {
+        corners: fullCorners,
+        rotation: 0,
+        status: 'new',
+      });
+      prefs.del(`autoEdge.${retake.pageId}`); // 新图值得重新自动找一次边
+      toast('已替换这一页，接着确认一下');
+      location.hash = `#/edit/${bookId}/${retake.pageId}`;
+    } catch (err) {
+      toast(err.message || '替换失败，再拍一张试试', 3500);
+      replacing = false;
+      setShutterBusy(false);
+    }
+  }
+
+  function setShutterBusy(busy) {
+    const btn = $('btn-shutter');
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.title = busy ? '正在替换…' : '';
   }
 
   // -------- 上传队列
@@ -485,7 +548,7 @@ export async function initCapture(bookId) {
   }
 
   function updateCount() {
-    $('cap-count').textContent = `${pages.length} 页`;
+    $('cap-count').textContent = retake ? `替换第 ${retake.index + 1} 页` : `${pages.length} 页`;
   }
 
   function renderStrip() {
@@ -656,11 +719,19 @@ export async function initCapture(bookId) {
     if (files.length) await importFiles(files);
   });
   on($('btn-done'), 'click', () => {
+    if (retake) {
+      location.hash = `#/edit/${bookId}/${retake.pageId}`;
+      return;
+    }
     const left = queue.filter((entry) => entry.state !== 'uploading').length;
     if (left && !window.confirm(`还有 ${left} 页没传完，确定结束？`)) return;
     location.hash = `#/book/${bookId}`;
   });
   on($('btn-cap-back'), 'click', () => {
+    if (retake) {
+      location.hash = `#/edit/${bookId}/${retake.pageId}`;
+      return;
+    }
     if (queue.length && !window.confirm('还有页面没传完，确定返回？')) return;
     location.hash = `#/book/${bookId}`;
   });
