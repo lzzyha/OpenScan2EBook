@@ -17,7 +17,7 @@ import {
   rotateCanvas,
 } from './imageops.js';
 import { detectEdges, warmEdge } from './edge.js';
-import { $, toast, busy, idle } from './ui.js';
+import { $, toast, busy, idle, prefs } from './ui.js';
 
 const WORK_EDGE = 2400;
 const PREVIEW_EDGE = 820;
@@ -62,9 +62,12 @@ export async function initEditor(bookId, pageId) {
   let working = false;
   let drag = null;
   let lightToken = 0;
+  let userTouched = false; // 用户已经动过这一页，自动找边就别插手
+  let autoRan = false;
 
   $('ed-title').textContent = book.name;
-  $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
+  const subBase = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
+  $('ed-sub').textContent = subBase;
   $('ed-bright').value = String(brightness);
   $('ed-bright-val').textContent = String(brightness);
   paintChips();
@@ -79,11 +82,88 @@ export async function initEditor(bookId, pageId) {
 
   if (!corners) {
     corners = (await detect(base)) || fullCorners.slice();
-    dirty = true;
+    markDirty(); // 老页面没有四角，这里认一次就直接存下来
   }
   syncOverlay();
   schedulePreview();
   warmEdge();
+  maybeAutoFrame();
+
+  /** 四角还是满幅（等于没人调过）。 */
+  function isFullFrame(list) {
+    return (
+      Array.isArray(list) &&
+      list.length === 8 &&
+      list.every((value, i) => Math.abs(value - fullCorners[i]) < 0.002)
+    );
+  }
+
+  /** 四边形面积占整幅的比例（鞋带公式）。 */
+  function quadArea(q) {
+    let sum = 0;
+    for (let i = 0; i < 4; i += 1) {
+      const x1 = q[i * 2];
+      const y1 = q[i * 2 + 1];
+      const x2 = q[((i + 1) % 4) * 2];
+      const y2 = q[((i + 1) % 4) * 2 + 1];
+      sum += x1 * y2 - x2 * y1;
+    }
+    return Math.abs(sum) / 2;
+  }
+
+  /**
+   * 找出来的四边形得像"页面"：太小说明认到了字块，贴着整幅说明本来就已经裁好了，
+   * 这两种都不动。宁可不动，也别把一张好页改坏。
+   */
+  function plausiblePage(q) {
+    const area = quadArea(q);
+    if (area < 0.45 || area > 0.985) return false;
+    return q.every((value) => value >= -0.02 && value <= 1.02);
+  }
+
+  /**
+   * 首次打开一页、且这页没被调过：自动跑一次 AI 找边。
+   * 只跑一次，用户一动手就让路；结果照常自动存盘，「重置」能退回满幅。
+   */
+  async function maybeAutoFrame() {
+    if (autoRan) return;
+    if (page.status === 'done') return;
+    if (!isFullFrame(corners)) return;
+    // 同一页在这台机器上只自动跑一次：重置过也别再自作主张
+    const stamp = `autoEdge.${page.id}`;
+    if (prefs.get(stamp)) return;
+    autoRan = true;
+    // 让首屏预览先出来，别和它抢主线程
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (userTouched || working) return;
+    const note = (text) => {
+      const el = $('ed-sub');
+      if (el && el.textContent.startsWith(subBase)) el.textContent = text ? `${subBase} · ${text}` : subBase;
+    };
+    note('自动找边…');
+    try {
+      const quad = (await detectEdges(base)) || (await detect(base));
+      if (!quad || userTouched || working || drag) {
+        note('');
+        return;
+      }
+      if (!plausiblePage(quad)) {
+        note('');
+        return;
+      }
+      corners = quad.map((value) => Math.min(1, Math.max(0, value)));
+      paintOverlay();
+      schedulePreview();
+      markDirty();
+      note('已自动找边');
+      toast('已自动找边，不满意点「重置」', 2600);
+    } catch {
+      note('');
+      // 模型没起来或者这一帧太糊，就当没发生过
+    } finally {
+      prefs.set(stamp, Date.now());
+    }
+  }
 
   function paintBase() {
     canvas.width = base.width;
@@ -145,6 +225,7 @@ export async function initEditor(bookId, pageId) {
     const group = event.target.closest('#ed-handles g[data-index]');
     if (!group) return;
     event.preventDefault();
+    userTouched = true;
     drag = { i: Number(group.dataset.index) };
     group.setPointerCapture?.(event.pointerId);
   }
@@ -322,6 +403,7 @@ export async function initEditor(bookId, pageId) {
 
   async function autoDetect() {
     if (working) return;
+    userTouched = true;
     working = true;
     busy('正在找页边…');
     try {
@@ -384,6 +466,7 @@ export async function initEditor(bookId, pageId) {
   }
 
   function rotate() {
+    userTouched = true;
     base = rotateCanvas(base, 1);
     corners = rotateCorners(corners, 1);
     rotation = (rotation + 1) % 4;
@@ -394,6 +477,7 @@ export async function initEditor(bookId, pageId) {
   }
 
   function resetCorners() {
+    userTouched = true;
     corners = fullCorners.slice();
     paintOverlay();
     schedulePreview();
@@ -452,6 +536,7 @@ export async function initEditor(bookId, pageId) {
     location.hash = `#/book/${bookId}`;
   });
   on($('ed-bright'), 'input', (event) => {
+    userTouched = true;
     brightness = Number(event.target.value);
     $('ed-bright-val').textContent = String(brightness);
     schedulePreview();
@@ -459,6 +544,7 @@ export async function initEditor(bookId, pageId) {
   });
   document.querySelectorAll('#ed-filter .chip').forEach((chip) => {
     on(chip, 'click', () => {
+      userTouched = true;
       filter = chip.dataset.filter;
       paintChips();
       schedulePreview();
