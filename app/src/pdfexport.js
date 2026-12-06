@@ -7,12 +7,15 @@ import init, { PdfBuilder } from '../vendor/docscan/docscan.js';
 import { fitCanvas, bitmapFromUrl } from './imageops.js';
 import { api, pageImage } from './api.js';
 import { recognize, warmOcr } from './ocr.js';
+import { t } from './i18n.js';
 
 export const QUALITY = {
-  draft: { edge: 1200, jpeg: 70, label: '草稿' },
-  standard: { edge: 1800, jpeg: 82, label: '标准' },
-  high: { edge: 2400, jpeg: 90, label: '高清' },
+  draft: { edge: 1200, jpeg: 70, key: 'ex.q.draft' },
+  standard: { edge: 1800, jpeg: 82, key: 'ex.q.standard' },
+  high: { edge: 2400, jpeg: 90, key: 'ex.q.high' },
 };
+
+export const CANCEL = 'cancelled';
 
 export const MARGIN_PT = 18;
 
@@ -26,7 +29,7 @@ export async function exportPdf({ bookId, pages, paper = 'a4', quality = 'standa
     if (ocr) await warmOcr();
 
     for (let i = 0; i < pages.length; i += 1) {
-      if (isCancelled && isCancelled()) throw new Error('已取消');
+      if (isCancelled && isCancelled()) throw new Error(CANCEL);
 
       const page = pages[i];
       const bitmap = await bitmapFromUrl(pageImage(page));
@@ -52,7 +55,7 @@ export async function exportPdf({ bookId, pages, paper = 'a4', quality = 'standa
         }
         if (!text) {
           const res = await recognize(canvas, {
-            onProgress: (line, lines) => onProgress?.(i + 1, pages.length, `第 ${i + 1} 页识别中 ${line}/${lines} 行`),
+            onProgress: (line, lines) => onProgress?.(i + 1, pages.length, t('ex.ocrLine', { n: i + 1, line, lines })),
           });
           if (res.words.length) {
             text = JSON.stringify({ words: res.words, width: res.width, height: res.height });

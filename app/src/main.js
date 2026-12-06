@@ -9,6 +9,7 @@ import { initEditor } from './editor.js';
 import { exportPdf, download, pdfFilename } from './pdfexport.js';
 import { runBookOcr } from './ocrjob.js';
 import { $, toast, busy, idle, busyText, prefs, isDesktop, formatDate, defaultBookName } from './ui.js';
+import { t, initI18n, getLang, setLang } from './i18n.js';
 
 const VIEWS = ['login', 'library', 'book', 'capture', 'editor'];
 
@@ -34,7 +35,7 @@ async function teardown() {
 
 function setNet(ok) {
   $('net-dot').classList.toggle('off', !ok);
-  $('net-text').textContent = ok ? '已连接' : '离线';
+  $('net-text').textContent = ok ? t('net.on') : t('net.off');
 }
 
 async function ensureAuth() {
@@ -73,7 +74,7 @@ async function router() {
       return;
     }
     console.error(err);
-    toast(err.message || '出错了', 4000);
+    toast(err.message || t('common.err'), 4000);
     show('library');
   }
 }
@@ -89,7 +90,7 @@ function bookCard(book) {
   const cover = document.createElement('div');
   cover.className = 'book-cover';
   if (book.cover) cover.style.backgroundImage = `url("${book.cover}")`;
-  else cover.textContent = '空书';
+  else cover.textContent = t('lib.emptyBook');
 
   const meta = document.createElement('div');
   meta.className = 'book-meta';
@@ -98,7 +99,7 @@ function bookCard(book) {
   title.textContent = book.name;
 
   const info = document.createElement('span');
-  info.textContent = `${book.pageCount} 页 · ${book.doneCount} 已处理`;
+  info.textContent = t('lib.meta', { pages: book.pageCount, done: book.doneCount });
 
   const when = document.createElement('span');
   when.textContent = formatDate(book.created);
@@ -106,10 +107,10 @@ function bookCard(book) {
   const rename = document.createElement('button');
   rename.className = 'rename';
   rename.type = 'button';
-  rename.textContent = '重命名';
+  rename.textContent = t('lib.rename');
   rename.addEventListener('click', async (event) => {
     event.stopPropagation();
-    const name = window.prompt('新书名', book.name);
+    const name = window.prompt(t('lib.renamePrompt'), book.name);
     if (!name || name.trim() === book.name) return;
     await api.patchBook(book.id, { name: name.trim() });
     renderLibrary();
@@ -147,8 +148,8 @@ async function renderBook(id) {
   current.book = book;
 
   $('book-name').textContent = book.name;
-  $('book-h1').textContent = `共 ${book.pageCount} 页`;
-  $('book-progress').textContent = `${book.doneCount}/${book.pageCount} 已完成`;
+  $('book-h1').textContent = t('lib.total', { n: book.pageCount });
+  $('book-progress').textContent = t('lib.progress', { done: book.doneCount, total: book.pageCount });
   $('btn-export').hidden = !isDesktop();
   $('btn-export').disabled = book.pageCount === 0;
   syncOcrBar(book);
@@ -168,7 +169,7 @@ async function renderBook(id) {
 
     const img = document.createElement('img');
     img.src = pageImage(page);
-    img.alt = `第 ${page.index + 1} 页`;
+    img.alt = t('common.page', { n: page.index + 1 });
     img.loading = 'lazy';
 
     const num = document.createElement('span');
@@ -177,15 +178,15 @@ async function renderBook(id) {
 
     const state = document.createElement('span');
     state.className = 'state';
-    state.title = page.status === 'done' ? '已处理' : '待处理';
+    state.title = page.status === 'done' ? t('book.state.done') : t('book.state.todo');
 
     const del = document.createElement('button');
     del.className = 'del';
     del.textContent = '×';
-    del.title = '删除这一页';
+    del.title = t('book.delPage');
     del.addEventListener('click', async (event) => {
       event.stopPropagation();
-      if (!window.confirm(`删除第 ${page.index + 1} 页？`)) return;
+      if (!window.confirm(t('book.delPageAsk', { n: page.index + 1 }))) return;
       await api.deletePage(id, page.id);
       renderBook(id);
     });
@@ -194,8 +195,8 @@ async function renderBook(id) {
     if (page.ocr) {
       const tag = document.createElement('span');
       tag.className = 'ocr-tag';
-      tag.textContent = '文';
-      tag.title = `已识别 ${page.ocrChars} 字`;
+      tag.textContent = t('book.ocrTag');
+      tag.title = t('book.ocrTagTip', { n: page.ocrChars });
       card.appendChild(tag);
     }
     card.addEventListener('click', () => {
@@ -245,12 +246,12 @@ function syncOcrBar(book) {
   const done = book.ocrCount || 0;
   if (ocrRunning) {
     btn.disabled = false;
-    btn.textContent = '停止';
+    btn.textContent = t('book.stop');
     return;
   }
-  btn.textContent = total && done >= total ? '已全部识别' : done ? `继续识别（${done}/${total}）` : '识别全书';
+  btn.textContent = total && done >= total ? t('book.ocrAllDone') : done ? t('book.ocrResume', { done, total }) : t('book.ocrAll');
   btn.disabled = total === 0 || (total > 0 && done >= total);
-  $('ocr-status').textContent = total ? `${done}/${total} 页有文字层` : '';
+  $('ocr-status').textContent = total ? t('book.ocrStatus', { done, total }) : '';
 }
 
 async function startOcr() {
@@ -259,9 +260,9 @@ async function startOcr() {
   const btn = $('btn-ocr-all');
   ocrRunning = true;
   ocrStop = false;
-  btn.textContent = '停止';
+  btn.textContent = t('book.stop');
   btn.disabled = false;
-  $('ocr-status').textContent = '加载识别模型…';
+  $('ocr-status').textContent = t('book.ocrLoading');
   let spent = 0;
   try {
     const res = await runBookOcr({
@@ -270,19 +271,19 @@ async function startOcr() {
       bookFilter: book.filter,
       onProgress: ({ done, total, page, error, ms }) => {
         spent += ms || 0;
-        const scale = done ? ` · 均 ${(spent / done / 1000).toFixed(1)}s/页` : '';
+        const scale = done ? t('book.ocrAvg', { s: (spent / done / 1000).toFixed(1) }) : '';
         $('ocr-status').textContent = error
-          ? `第 ${page.index + 1} 页没认出来，跳过（${done}/${total}${scale}）`
-          : `识别中 ${done}/${total} · 第 ${page.index + 1} 页 · 这页 ${((ms || 0) / 1000).toFixed(1)}s${scale}`;
+          ? t('book.ocrSkip', { n: page.index + 1, done, total, avg: scale })
+          : t('book.ocrRunning', { done, total, n: page.index + 1, s: ((ms || 0) / 1000).toFixed(1), avg: scale });
       },
       isCancelled: () => ocrStop,
     });
-    if (ocrStop) toast(`已停止，识别了 ${res.done} 页`);
-    else if (res.failed) toast(`识别完 ${res.done} 页（均 ${(spent / Math.max(1, res.done + res.failed) / 1000).toFixed(1)}s/页），${res.failed} 页没认出文字`, 4200);
-    else if (res.done) toast(`识别完 ${res.done} 页 · 均 ${(spent / res.done / 1000).toFixed(1)}s/页`, 3600);
-    else toast('这些页都已经识别过了');
+    if (ocrStop) toast(t('book.ocrStopped', { n: res.done }));
+    else if (res.failed) toast(t('book.ocrFinished', { n: res.done, s: (spent / Math.max(1, res.done + res.failed) / 1000).toFixed(1), failed: res.failed }), 4200);
+    else if (res.done) toast(t('book.ocrFinishedOk', { n: res.done, s: (spent / res.done / 1000).toFixed(1) }), 3600);
+    else toast(t('book.ocrAllDoneToast'));
   } catch (err) {
-    toast(err.message || '识别失败', 4000);
+    toast(err.message || t('book.ocrFail'), 4000);
   } finally {
     ocrRunning = false;
     renderBook(book.id);
@@ -301,13 +302,13 @@ async function doSearch(event) {
   const q = $('bk-search').value.trim();
   if (!book || !q) return;
   if (!book.ocrCount) {
-    toast('这本书还没有文字层，先点「识别全书」');
+    toast(t('book.noText'));
     return;
   }
   try {
     renderSearch(book, await api.search(book.id, q));
   } catch (err) {
-    toast(err.message || '搜索失败', 3500);
+    toast(err.message || t('book.searchFail'), 3500);
   }
 }
 
@@ -336,8 +337,8 @@ function renderSearch(book, res) {
   const head = document.createElement('div');
   head.className = 'search-head';
   head.textContent = res.hits.length
-    ? `「${res.query}」命中 ${res.matched} 处，在 ${res.hits.length} 页里（共扫过 ${res.scanned} 页）`
-    : `「${res.query}」没搜到（共扫过 ${res.scanned} 页）`;
+    ? t('book.searchHits', { q: res.query, n: res.matched, pages: res.hits.length, scanned: res.scanned })
+    : t('book.searchNone', { q: res.query, scanned: res.scanned });
   panel.appendChild(head);
 
   for (const hit of res.hits) {
@@ -345,7 +346,7 @@ function renderSearch(book, res) {
     row.className = 'hit-row';
     const num = document.createElement('span');
     num.className = 'hit-page';
-    num.textContent = `第 ${hit.index + 1} 页`;
+    num.textContent = t('common.page', { n: hit.index + 1 });
     const text = document.createElement('span');
     text.className = 'hit-text';
     text.append(...markText(hit.snippet || '', res.query));
@@ -370,7 +371,7 @@ function openHit(book, hit) {
       return el;
     }),
   );
-  $('hit-tip').textContent = `第 ${hit.index + 1} 页 · ${hit.count} 处命中 · 点任意处关闭`;
+  $('hit-tip').textContent = t('hit.tip', { n: hit.index + 1, c: hit.count });
   $('hit-view').hidden = false;
 }
 
@@ -405,7 +406,7 @@ async function runExport() {
   };
   $('busy-cancel').hidden = false;
 
-  busy(withOcr ? '正在加载识别模型…' : `正在生成 PDF 0/${book.pages.length}`);
+  busy(withOcr ? t('ex.loadingModel') : t('ex.building', { done: 0, total: book.pages.length }));
   try {
     const blob = await exportPdf({
       bookId: book.id,
@@ -414,13 +415,13 @@ async function runExport() {
       quality,
       title: book.name,
       ocr: withOcr,
-      onProgress: (done, total, hint) => busyText(hint || `正在生成 PDF ${done}/${total}`),
+      onProgress: (done, total, hint) => busyText(hint || t('ex.building', { done, total })),
       isCancelled: () => cancelled,
     });
     download(blob, filename);
-    toast(`已生成 ${filename}（${(blob.size / 1048576).toFixed(1)} MB）`, 3500);
+    toast(t('ex.done', { name: filename, mb: (blob.size / 1048576).toFixed(1) }), 3500);
   } catch (err) {
-    toast(err.message === '已取消' ? '已取消导出' : err.message || '导出失败', 3500);
+    toast(err.message === 'cancelled' ? t('ex.cancelled') : err.message || t('ex.fail'), 3500);
   } finally {
     cancelExport = null;
     $('busy-cancel').hidden = true;
@@ -438,11 +439,11 @@ function wireDialogs() {
     const aspect = Number($('new-aspect').value) || 0.75;
     const filter = $('new-filter').value;
     try {
-      busy('正在创建…');
+      busy(t('new.creating'));
       const { book } = await api.createBook({ name, aspect, filter });
       location.hash = `#/capture/${book.id}`;
     } catch (err) {
-      toast(err.message || '创建失败');
+      toast(err.message || t('new.fail'));
     } finally {
       idle();
     }
@@ -459,6 +460,19 @@ function wireDialogs() {
     prefs.set('quality', $('set-quality').value);
   });
 
+  // 语言切换：存下来、去掉地址里的 ?lang（否则 reload 会照旧用它）、再 reload
+  $('set-lang').addEventListener('change', () => {
+    const next = $('set-lang').value;
+    if (next === getLang()) return;
+    setLang(next);
+    const url = new URL(location.href);
+    if (url.searchParams.has('lang')) {
+      url.searchParams.delete('lang');
+      history.replaceState(null, '', url);
+    }
+    location.reload();
+  });
+
   $('btn-logout').addEventListener('click', async () => {
     await api.logout();
     sessionOk = false;
@@ -471,7 +485,7 @@ function wireDialogs() {
   $('btn-ocr-all').addEventListener('click', () => {
     if (ocrRunning) {
       ocrStop = true;
-      $('ocr-status').textContent = '正在停下…';
+      $('ocr-status').textContent = t('book.ocrStopping');
       return;
     }
     startOcr();
@@ -502,6 +516,7 @@ function wireButtons() {
   $('btn-settings').addEventListener('click', () => {
     $('set-author').value = prefs.get('author', '');
     $('set-quality').value = prefs.get('quality', 'standard');
+    $('set-lang').value = getLang();
     $('dlg-settings').showModal();
   });
 
@@ -513,23 +528,21 @@ function wireButtons() {
   });
   $('btn-book-delete').addEventListener('click', async () => {
     if (!current.book) return;
-    if (!window.confirm(`删除《${current.book.name}》及全部页面？不可恢复。`)) return;
+    if (!window.confirm(t('book.delBookAsk', { name: current.book.name }))) return;
     await api.deleteBook(current.book.id);
     location.hash = '#/library';
   });
   $('btn-export').addEventListener('click', () => {
     if (!current.book) return;
     if (!isDesktop()) {
-      toast('导出只在电脑上做，屏幕大一点更好操作');
+      toast(t('ex.desktopOnly'));
       return;
     }
     $('ex-name').value = pdfFilename(current.book.name);
     $('ex-quality').value = prefs.get('quality', 'standard');
     $('ex-ocr').checked = prefs.get('ocr', '0') === '1';
     const left = current.book.pageCount - current.book.doneCount;
-    $('ex-note').textContent = left > 0
-      ? `还有 ${left} 页没处理，会用原图直接导出。`
-      : '全部页面都已处理。';
+    $('ex-note').textContent = left > 0 ? t('ex.pending', { n: left }) : t('ex.ready');
     $('dlg-export').showModal();
   });
 }
@@ -546,12 +559,14 @@ function wireLogin() {
       location.hash = '#/library';
       router();
     } catch (err) {
-      $('login-err').textContent = err.status === 401 ? '口令不对' : err.message;
+      $('login-err').textContent = err.status === 401 ? t('login.bad') : err.message;
     }
   });
 }
 
 // ---------------------------------------------------------------- 启动
+
+initI18n();
 
 wireDialogs();
 wireButtons();

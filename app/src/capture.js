@@ -9,6 +9,7 @@ import { api } from './api.js';
 import { fitCanvas, toBlob, canvasOf } from './imageops.js';
 import { findQuad, warmEdge } from './edge.js';
 import { $, toast, prefs } from './ui.js';
+import { t } from './i18n.js';
 
 const MAX_EDGE = 2600;
 const ASPECTS = [0.75, 0.7071, 0.6667, 1];
@@ -45,7 +46,7 @@ export async function initCapture(bookId, options = {}) {
   let framing = false; // AI 框选正在跑
   let animRaf = 0;
 
-  const hintDefault = hint.textContent;
+  const hintDefault = t('cap.hint');
 
   if (retake) {
     mode = 'single'; // 重拍就是一页，不切双页
@@ -53,19 +54,19 @@ export async function initCapture(bookId, options = {}) {
     $('aspect-chips').hidden = true;
     $('btn-import').hidden = true;
     filmstrip.hidden = true;
-    $('btn-done').textContent = '取消重拍';
-    hint.textContent = '重拍这一页：按快门即替换，返回则不改';
+    $('btn-done').textContent = t('cap.cancelRetake');
+    hint.textContent = t('cap.retakeHint');
   } else {
     // 这几个 DOM 是复用的，从重拍页出来得还原
     $('mode-chips').hidden = false;
     $('aspect-chips').hidden = false;
     $('btn-import').hidden = false;
     filmstrip.hidden = false;
-    $('btn-done').textContent = '完成';
+    $('btn-done').textContent = t('cap.done');
     hint.textContent = hintDefault;
   }
 
-  $('cap-name').textContent = retake ? `${book.name} · 重拍第 ${retake.index + 1} 页` : book.name;
+  $('cap-name').textContent = retake ? t('cap.retakeTitle', { name: book.name, n: retake.index + 1 }) : book.name;
   paintChips();
   updateCount();
   renderStrip();
@@ -75,7 +76,7 @@ export async function initCapture(bookId, options = {}) {
   async function openCamera() {
     stopCamera();
     if (!navigator.mediaDevices?.getUserMedia) {
-      toast('这个浏览器不支持摄像头，试试“导入”', 4000);
+      toast(t('cap.noCam'), 4000);
       return;
     }
     try {
@@ -104,7 +105,7 @@ export async function initCapture(bookId, options = {}) {
       setTimeout(() => hint.classList.add('gone'), 4000);
     } catch (err) {
       started = false;
-      toast(`打不开摄像头：${err.message || err.name}。可以用“导入”选照片。`, 6000);
+      toast(t('cap.openFail', { msg: err.message || err.name }), 6000);
     }
   }
 
@@ -339,7 +340,7 @@ export async function initCapture(bookId, options = {}) {
   async function frameOnce() {
     if (framing) return;
     if (!started || !video.videoWidth || !box) {
-      toast('摄像头还没准备好', 2500);
+      toast(t('cap.notReady'), 2500);
       return;
     }
     framing = true;
@@ -350,7 +351,7 @@ export async function initCapture(bookId, options = {}) {
       small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
       const found = await findQuad(small, { onStep: (n) => setAutoBusy(true, n) });
       if (!found) {
-        toast('这一帧没认出页面，稳住手机再点一次', 3000);
+        toast(t('cap.noPage'), 3000);
         return;
       }
       const quad = found.quad;
@@ -369,7 +370,7 @@ export async function initCapture(bookId, options = {}) {
         }),
       );
     } catch (err) {
-      toast(`AI 框选用不了（${err.message || err.name}），手动拖一下框`, 4000);
+      toast(t('cap.frameFail', { msg: err.message || err.name }), 4000);
     } finally {
       framing = false;
       setAutoBusy(false);
@@ -407,7 +408,7 @@ export async function initCapture(bookId, options = {}) {
     if (!btn) return;
     btn.classList.toggle('busy', busy);
     btn.setAttribute('aria-busy', String(busy));
-    btn.textContent = busy ? `识别中 ${step || 1}/3…` : 'AI 框选';
+    btn.textContent = busy ? t('cap.recognizing', { n: step || 1 }) : t('cap.auto');
   }
 
   // -------- 预览坐标（CSS 像素）→ 照片像素坐标的比例映射
@@ -423,7 +424,7 @@ export async function initCapture(bookId, options = {}) {
 
   async function shoot() {
     if (!started || !video.videoWidth || !box) {
-      toast('摄像头还没准备好');
+      toast(t('cap.notReady'));
       return;
     }
     const map = coverMap();
@@ -433,7 +434,7 @@ export async function initCapture(bookId, options = {}) {
     const sw = Math.min(map.vw - sx, box.w / map.scale);
     const sh = Math.min(map.vh - sy, box.h / map.scale);
     if (sw < 40 || sh < 40) {
-      toast('框太小了，拉大一点');
+      toast(t('cap.tooSmall'));
       return;
     }
 
@@ -474,10 +475,10 @@ export async function initCapture(bookId, options = {}) {
         status: 'new',
       });
       prefs.del(`autoEdge.${retake.pageId}`); // 新图值得重新自动找一次边
-      toast('已替换这一页，接着确认一下');
+      toast(t('cap.replaced'));
       location.hash = `#/edit/${bookId}/${retake.pageId}`;
     } catch (err) {
-      toast(err.message || '替换失败，再拍一张试试', 3500);
+      toast(err.message || t('cap.replaceFail'), 3500);
       replacing = false;
       setShutterBusy(false);
     }
@@ -487,7 +488,7 @@ export async function initCapture(bookId, options = {}) {
     const btn = $('btn-shutter');
     if (!btn) return;
     btn.disabled = busy;
-    btn.title = busy ? '正在替换…' : '';
+    btn.title = busy ? t('cap.replacing') : '';
   }
 
   // -------- 上传队列
@@ -522,7 +523,7 @@ export async function initCapture(bookId, options = {}) {
         } catch (err) {
           item.state = 'failed';
           renderStrip();
-          toast(err.message || '上传失败，点缩略图重试', 3500);
+          toast(err.message || t('cap.uploadFail'), 3500);
           break; // 停下来，别把后面的页顶到前面去
         }
         renderStrip();
@@ -548,7 +549,7 @@ export async function initCapture(bookId, options = {}) {
   }
 
   function updateCount() {
-    $('cap-count').textContent = retake ? `替换第 ${retake.index + 1} 页` : `${pages.length} 页`;
+    $('cap-count').textContent = retake ? t('cap.retakeCount', { n: retake.index + 1 }) : t('cap.count', { n: pages.length });
   }
 
   function renderStrip() {
@@ -559,7 +560,7 @@ export async function initCapture(bookId, options = {}) {
       el.className = 'thumb';
       const img = document.createElement('img');
       img.src = page.rawUrl;
-      img.alt = `第 ${page.index + 1} 页`;
+      img.alt = t('common.page', { n: page.index + 1 });
       el.appendChild(img);
       frag.appendChild(el);
     }
@@ -571,7 +572,7 @@ export async function initCapture(bookId, options = {}) {
       el.appendChild(img);
       const badge = document.createElement('span');
       badge.className = 'badge';
-      badge.textContent = item.state === 'failed' ? '失败' : '上传中';
+      badge.textContent = item.state === 'failed' ? t('cap.failed') : t('cap.uploading');
       el.appendChild(badge);
       if (item.state === 'failed') el.addEventListener('click', retryFailed);
       frag.appendChild(el);
@@ -591,7 +592,7 @@ export async function initCapture(bookId, options = {}) {
         const blob = await toBlob(canvas, 0.9);
         enqueue(blob);
       } catch (err) {
-        toast(`这张读不了：${file.name}`);
+        toast(t('cap.readFail', { name: file.name }));
       }
     }
   }
@@ -724,7 +725,7 @@ export async function initCapture(bookId, options = {}) {
       return;
     }
     const left = queue.filter((entry) => entry.state !== 'uploading').length;
-    if (left && !window.confirm(`还有 ${left} 页没传完，确定结束？`)) return;
+    if (left && !window.confirm(t('cap.leavePending', { n: left }))) return;
     location.hash = `#/book/${bookId}`;
   });
   on($('btn-cap-back'), 'click', () => {
@@ -732,7 +733,7 @@ export async function initCapture(bookId, options = {}) {
       location.hash = `#/edit/${bookId}/${retake.pageId}`;
       return;
     }
-    if (queue.length && !window.confirm('还有页面没传完，确定返回？')) return;
+    if (queue.length && !window.confirm(t('cap.leaveBack'))) return;
     location.hash = `#/book/${bookId}`;
   });
 

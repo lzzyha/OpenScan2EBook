@@ -2,6 +2,8 @@
  * 后端接口。所有请求都带 cookie，401 统一抛 ApiError(401)。
  */
 
+import { t } from './i18n.js';
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -27,7 +29,7 @@ async function call(path, { method = 'GET', body, type } = {}) {
   } catch {
     data = null;
   }
-  if (!res.ok) throw new ApiError(res.status, (data && data.error) || `请求失败（${res.status}）`);
+  if (!res.ok) throw new ApiError(res.status, (data && data.error) || t('err.http', { status: res.status }));
   return data;
 }
 

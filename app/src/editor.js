@@ -18,6 +18,7 @@ import {
 } from './imageops.js';
 import { warmEdge, findQuad } from './edge.js';
 import { $, toast, busy, idle, prefs } from './ui.js';
+import { t } from './i18n.js';
 
 const WORK_EDGE = 2400;
 const PREVIEW_EDGE = 820;
@@ -49,7 +50,8 @@ export async function initEditor(bookId, pageId) {
   const lightbox = $('ed-lightbox');
   const lightCanvas = $('ed-lightbox-canvas');
   const edgeHint = $('ed-edge-hint');
-  const EDGE_STEPS = ['原图', '去阴影后', '经典边缘'];
+  const EDGE_STEPS = ['edge.step1', 'edge.step2', 'edge.step3'];
+  const stepName = (n) => t(EDGE_STEPS[n - 1]);
 
   /** 按钮下方那行提示：找边进度、用第几次、成没成。 */
   function setEdgeHint(text, kind = '') {
@@ -76,7 +78,7 @@ export async function initEditor(bookId, pageId) {
   let autoRan = false;
 
   $('ed-title').textContent = book.name;
-  $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
+  $('ed-sub').textContent = page.status === 'done' ? t('ed.subDone', { i: index + 1, n: pages.length }) : t('ed.sub', { i: index + 1, n: pages.length });
   $('ed-bright').value = String(brightness);
   $('ed-bright-val').textContent = String(brightness);
   paintChips();
@@ -126,11 +128,11 @@ export async function initEditor(bookId, pageId) {
    * 宁可不动，也别把一张好页改坏；手动点按钮时放宽，只要不跑到画面外就认。
    */
   function checkQuad(q, strict) {
-    if (q.some((value) => value < -0.02 || value > 1.02)) return { ok: false, reason: '框跑到画面外了' };
+    if (q.some((value) => value < -0.02 || value > 1.02)) return { ok: false, reason: t('edge.reason.out') };
     const area = quadArea(q);
-    if (strict && area > 0.985) return { ok: false, reason: '页边就是满幅，保持不变' };
-    if (strict && area < 0.45) return { ok: false, reason: '只认出中间一块，保持不变' };
-    if (area < 0.05) return { ok: false, reason: '认出来的框太小，保持不变' };
+    if (strict && area > 0.985) return { ok: false, reason: t('edge.reason.full') };
+    if (strict && area < 0.45) return { ok: false, reason: t('edge.reason.small') };
+    if (area < 0.05) return { ok: false, reason: t('edge.reason.tiny') };
     return { ok: true };
   }
 
@@ -149,11 +151,11 @@ export async function initEditor(bookId, pageId) {
     // 让首屏预览先出来，别和它抢主线程
     await new Promise((resolve) => setTimeout(resolve, 300));
     if (userTouched || working) return;
-    setEdgeHint('自动找边…', 'busy');
+    setEdgeHint(t('edge.autoRunning'), 'busy');
     try {
-      const found = await findQuad(base, { onStep: (n) => setEdgeHint(`自动找边：第 ${n}/3 次（${EDGE_STEPS[n - 1]}）…`, 'busy') });
+      const found = await findQuad(base, { onStep: (n) => setEdgeHint(t('edge.autoStep', { n, name: stepName(n) }), 'busy') });
       if (!found || userTouched || working || drag) {
-        setEdgeHint('没找到明显页边（可能这页已经是整页），要再试可点「AI 找边」', '');
+        setEdgeHint(t('edge.autoNone'), '');
         return;
       }
       const check = checkQuad(found.quad, true);
@@ -165,7 +167,7 @@ export async function initEditor(bookId, pageId) {
       paintOverlay();
       schedulePreview();
       markDirty();
-      setEdgeHint(`已自动找边（第 ${found.attempt} 次：${EDGE_STEPS[found.attempt - 1]}），不满意点「重置四角」`, 'ok');
+      setEdgeHint(t('edge.autoOk', { n: found.attempt, name: stepName(found.attempt) }), 'ok');
     } catch {
       setEdgeHint('');
       // 模型没起来或者这一帧太糊，就当没发生过
@@ -281,9 +283,14 @@ export async function initEditor(bookId, pageId) {
       const naturalW = Math.max(seg(0, 1), seg(3, 2));
       const naturalH = Math.max(seg(0, 3), seg(1, 2));
       const k = Math.min(1, WORK_EDGE / Math.max(naturalW, naturalH, 1));
-      $('ed-size').textContent = `预览 ${looked.width}×${looked.height}，成图约 ${Math.round(naturalW * k)}×${Math.round(naturalH * k)}`;
+      $('ed-size').textContent = t('ed.size', {
+        w: looked.width,
+        h: looked.height,
+        W: Math.round(naturalW * k),
+        H: Math.round(naturalH * k),
+      });
     } catch (err) {
-      $('ed-size').textContent = '预览失败，四角可能重叠了';
+      $('ed-size').textContent = t('ed.sizeFail');
     }
   }
 
@@ -308,12 +315,12 @@ export async function initEditor(bookId, pageId) {
       page.rotation = fresh.rotation || 0;
       if (fresh.status !== page.status) {
         page.status = fresh.status;
-        $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页 · 调整待确认`;
+        $('ed-sub').textContent = t('ed.subConfirm', { i: index + 1, n: pages.length });
       }
       flashSaved();
     } catch (err) {
       dirty = true;
-      toast(err.message || '保存调整失败', 3000);
+      toast(err.message || t('ed.saveFail'), 3000);
     }
   }
 
@@ -345,7 +352,7 @@ export async function initEditor(bookId, pageId) {
       lightCanvas.getContext('2d').drawImage(looked, 0, 0);
       lightbox.hidden = false;
     } catch (err) {
-      toast(err.message || '放大失败', 3000);
+      toast(err.message || t('ed.zoomFail'), 3000);
     }
   }
 
@@ -370,7 +377,7 @@ export async function initEditor(bookId, pageId) {
         return;
       }
     }
-    toast('这本书都处理完了，可以去导出');
+    toast(t('ed.allDone'));
     location.hash = `#/book/${bookId}`;
   }
 
@@ -386,7 +393,7 @@ export async function initEditor(bookId, pageId) {
   async function confirmPage() {
     if (working) return;
     working = true;
-    busy('正在生成页面…');
+    busy(t('ed.busyPage'));
     try {
       const rectified = await rectifyTo(base, corners, WORK_EDGE);
       const looked = await applyLook(rectified, filter, brightness);
@@ -400,10 +407,10 @@ export async function initEditor(bookId, pageId) {
       page.rotation = rotation * 90;
       dirty = false;
       clearTimeout(saveTimer);
-      toast(`第 ${index + 1} 页已保存 · ${looked.width}×${looked.height}`);
+      toast(t('ed.pageSaved', { n: index + 1, w: looked.width, h: looked.height }));
       goNext();
     } catch (err) {
-      toast(err.message || '保存失败', 3500);
+      toast(err.message || t('ed.pageSaveFail'), 3500);
     } finally {
       working = false;
       idle();
@@ -416,14 +423,14 @@ export async function initEditor(bookId, pageId) {
     working = true;
     const btn = $('btn-ed-auto');
     btn?.setAttribute('disabled', '');
-    setEdgeHint('AI 找边：第 1/3 次（原图）…', 'busy');
+    setEdgeHint(t('edge.runStep', { n: 1, name: stepName(1) }), 'busy');
     try {
       const found = await findQuad(base, {
-        onStep: (n) => setEdgeHint(`AI 找边：第 ${n}/3 次（${EDGE_STEPS[n - 1]}）…`, 'busy'),
+        onStep: (n) => setEdgeHint(t('edge.runStep', { n, name: stepName(n) }), 'busy'),
       });
       if (!found) {
-        setEdgeHint('原图、去阴影、经典边缘都没找到页边，拖一下四角手动框', 'warn');
-        toast('没找到页边，手动拖四角吧', 3000);
+        setEdgeHint(t('edge.none'), 'warn');
+        toast(t('edge.noneToast'), 3000);
         return;
       }
       const check = checkQuad(found.quad, false);
@@ -435,10 +442,10 @@ export async function initEditor(bookId, pageId) {
       paintOverlay();
       schedulePreview();
       markDirty();
-      setEdgeHint(`已吸附到页面边缘（第 ${found.attempt} 次：${EDGE_STEPS[found.attempt - 1]}）`, 'ok');
+      setEdgeHint(t('edge.ok', { n: found.attempt, name: stepName(found.attempt) }), 'ok');
     } catch (err) {
-      setEdgeHint('找边失败，拖一下四角手动框', 'warn');
-      toast(err.message || '找边失败', 3000);
+      setEdgeHint(t('edge.fail'), 'warn');
+      toast(err.message || t('edge.fail'), 3000);
     } finally {
       working = false;
       btn?.removeAttribute('disabled');
@@ -448,9 +455,9 @@ export async function initEditor(bookId, pageId) {
 
   async function splitPage() {
     if (working) return;
-    if (!window.confirm('把这一页按中线切成左右两页？切完这一页会成为左页。')) return;
+    if (!window.confirm(t('ed.splitAsk'))) return;
     working = true;
-    busy('正在切分…');
+    busy(t('ed.splitting'));
     try {
       const rectified = await rectifyTo(base, corners, WORK_EDGE);
       const looked = await applyLook(rectified, filter, brightness);
@@ -473,13 +480,13 @@ export async function initEditor(bookId, pageId) {
         corners: fullCorners.slice(),
       });
       await api.putPage(bookId, created.id, rightBlob, { status: 'done' });
-      toast('已切成两页');
+      toast(t('ed.splitDone'));
 
       const fresh = await api.book(bookId);
       const next = fresh.book.pages.find((p) => p.status !== 'done');
       location.hash = next ? `#/edit/${bookId}/${next.id}` : `#/book/${bookId}`;
     } catch (err) {
-      toast(err.message || '切分失败', 3500);
+      toast(err.message || t('ed.splitFail'), 3500);
     } finally {
       working = false;
       idle();

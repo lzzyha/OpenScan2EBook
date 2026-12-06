@@ -9,6 +9,7 @@
  */
 
 import { applyLook, detect, fitCanvas } from './imageops.js';
+import { t } from './i18n.js';
 
 const SIZE = 256;
 const THRESHOLD = 0.3;
@@ -35,7 +36,7 @@ async function getSession() {
       ort.env.wasm.proxy = false;
       ort.env.logLevel = 'error';
       const res = await fetch(new URL('../vendor/edge/lcnet100.onnx', import.meta.url));
-      if (!res.ok) throw new Error(`模型读取失败（${res.status}）`);
+      if (!res.ok) throw new Error(t('err.model', { status: res.status }));
       const bytes = await res.arrayBuffer();
       return ort.InferenceSession.create(bytes, {
         executionProviders: ['wasm'],

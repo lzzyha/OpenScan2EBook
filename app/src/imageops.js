@@ -4,6 +4,7 @@
  */
 
 import init, { detectQuad, rectify, applyFilter } from '../vendor/docscan/docscan.js';
+import { t } from './i18n.js';
 
 let booting = null;
 
@@ -33,7 +34,7 @@ export async function bitmapFromBlob(blob) {
 
 export async function bitmapFromUrl(url) {
   const res = await fetch(url, { credentials: 'same-origin' });
-  if (!res.ok) throw new Error(`读取图片失败（${res.status}）`);
+  if (!res.ok) throw new Error(t('err.image', { status: res.status }));
   return createImageBitmap(await res.blob());
 }
 
@@ -85,7 +86,7 @@ export async function applyLook(canvas, filter = 'enhance', brightness = 0) {
 
 export function toBlob(canvas, quality = 0.92) {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('编码失败'))), 'image/jpeg', quality);
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error(t('err.encode')))), 'image/jpeg', quality);
   });
 }
 

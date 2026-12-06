@@ -1,5 +1,7 @@
 /** 零碎 UI：提示条、忙碌遮罩、本地偏好。 */
 
+import { t } from './i18n.js';
+
 export const $ = (id) => document.getElementById(id);
 
 let toastTimer = null;
@@ -16,7 +18,7 @@ export function toast(message, ms = 2200) {
 
 let busyDepth = 0;
 
-export function busy(text = '处理中…') {
+export function busy(text = t('ed.busy')) {
   busyDepth += 1;
   $('busy-text').textContent = text;
   $('busy').hidden = false;

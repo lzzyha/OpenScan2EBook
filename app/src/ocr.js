@@ -11,6 +11,8 @@
  * 拿不到模型或推理失败时抛错，调用方自己决定是跳过文字层还是中止导出。
  */
 
+import { t } from './i18n.js';
+
 const DET_LIMIT = 960;       // 检测时整页长边上限
 const DET_STRIDE = 32;       // 检测网络对输入边长的整除要求
 const BIN_THRESH = 0.3;      // 概率图二值化阈值
@@ -38,7 +40,7 @@ async function loadDict() {
   if (!dictPromise) {
     dictPromise = (async () => {
       const res = await fetch(new URL('../vendor/ocr/ppocrv5_dict.txt', import.meta.url));
-      if (!res.ok) throw new Error(`字符表读取失败（${res.status}）`);
+      if (!res.ok) throw new Error(t('err.dict', { status: res.status }));
       const text = await res.text();
       // PaddleOCR 的 CTC 约定：0 是 blank，字典按行排，末尾再补一个空格字符
       const chars = text.split(/\r?\n/).filter((line) => line.length > 0);
@@ -57,7 +59,7 @@ async function loadSession(file) {
   ort.env.wasm.proxy = false;
   ort.env.logLevel = 'error';
   const res = await fetch(new URL(`../vendor/ocr/${file}`, import.meta.url));
-  if (!res.ok) throw new Error(`模型读取失败（${res.status}）`);
+  if (!res.ok) throw new Error(t('err.model', { status: res.status }));
   const bytes = await res.arrayBuffer();
   return ort.InferenceSession.create(bytes, {
     executionProviders: ['wasm'],

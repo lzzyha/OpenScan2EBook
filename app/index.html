@@ -13,62 +13,62 @@
 </head>
 <body>
 
-<!-- 登录 -->
+<!-- 登录 / Login -->
 <section id="view-login" class="view">
   <form id="login-form" class="login-card">
     <h1>OpenScan2EBook</h1>
-    <p class="muted">输入访问口令。口令写在服务启动窗口里，也存在 <code>books/.access</code>。</p>
-    <input id="login-pass" type="password" inputmode="numeric" autocomplete="current-password" placeholder="访问口令" required>
-    <button class="primary" type="submit">进入</button>
+    <p class="muted" data-i18n="login.tip">输入访问口令。口令写在服务启动窗口里，也存在 books/.access。</p>
+    <input id="login-pass" type="password" inputmode="numeric" autocomplete="current-password" placeholder="访问口令" data-i18n-ph="login.pass" required>
+    <button class="primary" type="submit" data-i18n="login.enter">进入</button>
     <p id="login-err" class="err"></p>
-    <p class="muted small">手机第一次用：先 <a href="/ca.crt">下载证书</a> 并在系统里装成“受信任的根证书”，否则浏览器不允许开摄像头。</p>
+    <p class="muted small" data-i18n-html="login.ca">手机第一次用：先 <a href="/ca.crt">下载证书</a> 并在系统里装成“受信任的根证书”，否则浏览器不允许开摄像头。</p>
   </form>
 </section>
 
-<!-- 书本列表 -->
+<!-- 书本列表 / Library -->
 <section id="view-library" class="view">
   <header class="bar">
     <div class="brand">OpenScan2EBook</div>
-    <div class="net"><span id="net-dot" class="dot"></span><span id="net-text">已连接</span></div>
+    <div class="net"><span id="net-dot" class="dot"></span><span id="net-text" data-i18n="net.on">已连接</span></div>
     <div class="bar-actions">
-      <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置">⚙</button>
+      <button id="btn-settings" class="icon-btn" title="设置" aria-label="设置" data-i18n-title="set.title" data-i18n-aria="set.title">⚙</button>
     </div>
   </header>
   <main class="wrap">
     <div class="page-head">
-      <h1>我的书 <span id="book-count" class="muted"></span></h1>
-      <button id="btn-new" class="primary">＋ 新建书本</button>
+      <h1><span data-i18n="lib.mine">我的书</span> <span id="book-count" class="muted"></span></h1>
+      <button id="btn-new" class="primary" data-i18n="lib.new">＋ 新建书本</button>
     </div>
     <div id="book-grid" class="book-grid"></div>
     <div id="lib-empty" class="empty" hidden>
-      <p>还没有书。</p>
-      <p class="muted">先新建一本书，然后开始拍。</p>
+      <p data-i18n="lib.empty1">还没有书。</p>
+      <p class="muted" data-i18n="lib.empty2">先新建一本书，然后开始拍。</p>
     </div>
   </main>
 </section>
 
-<!-- 拍照 -->
+<!-- 拍照 / Capture -->
 <section id="view-capture" class="view capture">
   <video id="cam" playsinline muted autoplay></video>
   <canvas id="guide-canvas"></canvas>
 
   <header class="cap-top">
-    <button id="btn-cap-back" class="icon-btn" aria-label="返回">‹</button>
+    <button id="btn-cap-back" class="icon-btn" aria-label="返回" data-i18n-aria="common.back">‹</button>
     <div class="cap-title">
       <strong id="cap-name">书名</strong>
       <span id="cap-count" class="muted">0 页</span>
     </div>
     <div class="bar-actions">
-      <button id="btn-flip" class="icon-btn" title="切换摄像头" aria-label="切换摄像头">⟳</button>
+      <button id="btn-flip" class="icon-btn" title="切换摄像头" aria-label="切换摄像头" data-i18n-title="cap.flip" data-i18n-aria="cap.flip">⟳</button>
     </div>
   </header>
 
   <div class="guide-chips" id="guide-chips">
     <div class="chip-group" id="mode-chips">
-      <button class="chip" data-mode="single">单页</button>
-      <button class="chip" data-mode="double">双页</button>
+      <button class="chip" data-mode="single" data-i18n="cap.single">单页</button>
+      <button class="chip" data-mode="double" data-i18n="cap.double">双页</button>
     </div>
-    <button class="chip" id="btn-auto-frame" title="点一下，把框贴到画面里的页面上">AI 框选</button>
+    <button class="chip" id="btn-auto-frame" title="点一下，把框贴到画面里的页面上" data-i18n="cap.auto" data-i18n-title="cap.autoTitle">AI 框选</button>
     <div class="chip-group" id="aspect-chips">
       <button class="chip" data-aspect="0.75">3:4</button>
       <button class="chip" data-aspect="0.7071">A4</button>
@@ -77,76 +77,76 @@
     </div>
   </div>
 
-  <div id="cap-hint" class="cap-hint">拖角改框大小 · 框内拖动挪位置 · 点「AI 框选」自动贴页</div>
+  <div id="cap-hint" class="cap-hint" data-i18n="cap.hint">拖角改框大小 · 框内拖动挪位置 · 点「AI 框选」自动贴页</div>
 
   <footer class="cap-bottom">
     <div id="filmstrip" class="filmstrip"></div>
     <div class="shutter-row">
-      <button id="btn-import" class="ghost" title="从相册导入">导入</button>
-      <button id="btn-shutter" class="shutter" aria-label="拍照"></button>
-      <button id="btn-done" class="ghost strong">完成</button>
+      <button id="btn-import" class="ghost" title="从相册导入" data-i18n="cap.import" data-i18n-title="cap.importTitle">导入</button>
+      <button id="btn-shutter" class="shutter" aria-label="拍照" data-i18n-aria="cap.shutter"></button>
+      <button id="btn-done" class="ghost strong" data-i18n="cap.done">完成</button>
     </div>
     <input id="file-import" type="file" accept="image/*" multiple hidden>
   </footer>
 </section>
 
-<!-- 书本详情 -->
+<!-- 书本详情 / Book -->
 <section id="view-book" class="view">
   <header class="bar">
-    <button id="btn-book-back" class="icon-btn" aria-label="返回">‹</button>
+    <button id="btn-book-back" class="icon-btn" aria-label="返回" data-i18n-aria="common.back">‹</button>
     <div class="cap-title">
       <strong id="book-name">书名</strong>
       <span id="book-progress" class="muted"></span>
     </div>
     <div class="bar-actions">
-      <button id="btn-book-shoot" class="primary small">继续拍</button>
+      <button id="btn-book-shoot" class="primary small" data-i18n="book.continue">继续拍</button>
     </div>
   </header>
   <main class="wrap">
     <div class="page-head">
-      <h1 id="book-h1">页面</h1>
+      <h1 id="book-h1" data-i18n="book.pages">页面</h1>
       <div class="btn-row">
-        <button id="btn-export" class="primary" hidden>导出 PDF</button>
-        <button id="btn-book-delete" class="danger">删除本书</button>
+        <button id="btn-export" class="primary" data-i18n="book.export" hidden>导出 PDF</button>
+        <button id="btn-book-delete" class="danger" data-i18n="book.delete">删除本书</button>
       </div>
     </div>
     <div class="book-tools">
       <form id="book-search-form" class="search-box">
-        <input id="bk-search" type="search" placeholder="在书里搜文字（先识别）" autocomplete="off">
-        <button class="ghost" type="submit">搜</button>
+        <input id="bk-search" type="search" placeholder="在书里搜文字（先识别）" data-i18n-ph="book.searchPh" autocomplete="off">
+        <button class="ghost" type="submit" data-i18n="book.search">搜</button>
       </form>
-      <button id="btn-ocr-all" class="ghost">识别全书</button>
+      <button id="btn-ocr-all" class="ghost" data-i18n="book.ocrAll">识别全书</button>
       <span id="ocr-status" class="muted small"></span>
     </div>
     <div id="search-panel" class="search-panel" hidden></div>
     <div id="page-grid" class="page-grid"></div>
     <div id="book-empty" class="empty" hidden>
-      <p>这本书还没有页面。</p>
-      <p class="muted">点右上角“继续拍”开始。</p>
+      <p data-i18n="book.empty1">这本书还没有页面。</p>
+      <p class="muted" data-i18n="book.empty2">点右上角“继续拍”开始。</p>
     </div>
   </main>
 </section>
 
-<!-- 搜索结果看图（命中处高亮） -->
+<!-- 搜索结果看图（命中处高亮）/ Search hit viewer -->
 <div id="hit-view" class="hit-view" hidden>
   <div class="hit-box">
     <img id="hit-img" alt="">
     <div id="hit-marks" class="hit-marks"></div>
   </div>
-  <div class="hit-tip" id="hit-tip">点任意处关闭</div>
+  <div class="hit-tip" id="hit-tip" data-i18n="hit.close">点任意处关闭</div>
 </div>
 
-<!-- 处理页 -->
+<!-- 处理页 / Editor -->
 <section id="view-editor" class="view editor">
   <header class="bar">
-    <button id="btn-ed-back" class="icon-btn" aria-label="返回">‹</button>
+    <button id="btn-ed-back" class="icon-btn" aria-label="返回" data-i18n-aria="common.back">‹</button>
     <div class="cap-title">
       <strong id="ed-title">处理</strong>
       <span id="ed-sub" class="muted"></span>
     </div>
     <div class="bar-actions">
-      <button id="btn-ed-skip" class="ghost">跳过</button>
-      <button id="btn-ed-confirm" class="primary">确认，下一张</button>
+      <button id="btn-ed-skip" class="ghost" data-i18n="ed.skip">跳过</button>
+      <button id="btn-ed-confirm" class="primary" data-i18n="ed.confirm">确认，下一张</button>
     </div>
   </header>
 
@@ -158,138 +158,144 @@
         <polygon id="ed-poly" points=""></polygon>
         <g id="ed-handles"></g>
       </svg>
-      <div id="ed-busy" class="ed-busy" hidden>处理中…</div>
+      <div id="ed-busy" class="ed-busy" hidden data-i18n="ed.busy">处理中…</div>
     </div>
 
     <aside class="ed-side">
       <div class="ed-group">
-        <label class="ed-label">滤镜</label>
+        <label class="ed-label" data-i18n="ed.filter">滤镜</label>
         <div class="chips" id="ed-filter">
-          <button class="chip" data-filter="original">原图</button>
-          <button class="chip" data-filter="enhance">增强</button>
-          <button class="chip" data-filter="bw">黑白</button>
+          <button class="chip" data-filter="original" data-i18n="ed.filter.original">原图</button>
+          <button class="chip" data-filter="enhance" data-i18n="ed.filter.enhance">增强</button>
+          <button class="chip" data-filter="bw" data-i18n="ed.filter.bw">黑白</button>
         </div>
       </div>
 
       <div class="ed-group">
-        <label class="ed-label">去阴影 / 亮度 <span id="ed-bright-val" class="muted">0</span></label>
+        <label class="ed-label"><span data-i18n="ed.shadow">去阴影 / 亮度</span> <span id="ed-bright-val" class="muted">0</span></label>
         <input id="ed-bright" type="range" min="-40" max="40" step="5" value="0">
       </div>
 
       <div class="ed-group">
-        <label class="ed-label">预览 <span class="muted small">· 点图放大</span></label>
-        <div class="ed-preview" id="ed-preview-box" title="点击放大看细节">
+        <label class="ed-label"><span data-i18n="ed.preview">预览</span> <span class="muted small" data-i18n="ed.tapZoom">· 点图放大</span></label>
+        <div class="ed-preview" id="ed-preview-box" title="点击放大看细节" data-i18n-title="ed.zoomTitle">
           <canvas id="ed-preview"></canvas>
         </div>
         <div id="ed-size" class="muted small"></div>
-        <div id="ed-saved" class="muted small" hidden>已保存调整</div>
+        <div id="ed-saved" class="muted small" hidden data-i18n="ed.saved">已保存调整</div>
       </div>
 
       <div class="ed-group btn-row wrap">
-        <button id="btn-ed-auto" class="ghost">AI 找边</button>
-        <button id="btn-ed-retake" class="ghost" title="重新拍这一页，拍完替换掉当前这张">重拍本张</button>
-        <button id="btn-ed-rotate" class="ghost" title="旋转 90°，方向会记住">旋转 90°</button>
-        <button id="btn-ed-reset" class="ghost">重置四角</button>
-        <button id="btn-ed-split" class="ghost">切成两页</button>
+        <button id="btn-ed-auto" class="ghost" data-i18n="ed.auto">AI 找边</button>
+        <button id="btn-ed-retake" class="ghost" title="重新拍这一页，拍完替换掉当前这张" data-i18n="ed.retake" data-i18n-title="ed.retakeTitle">重拍本张</button>
+        <button id="btn-ed-rotate" class="ghost" title="旋转 90°，方向会记住" data-i18n="ed.rotate" data-i18n-title="ed.rotateTitle">旋转 90°</button>
+        <button id="btn-ed-reset" class="ghost" title="把四角退回整页满幅" data-i18n="ed.reset" data-i18n-title="ed.resetTitle">重置四角</button>
+        <button id="btn-ed-split" class="ghost" data-i18n="ed.split">切成两页</button>
       </div>
 
       <div id="ed-edge-hint" class="edge-hint" hidden></div>
 
-      <p class="muted small">← → 切页 · Enter 确认 · 拖动四角微调</p>
+      <p class="muted small" data-i18n="ed.keys">← → 切页 · Enter 确认 · 拖动四角微调</p>
     </aside>
   </main>
 
   <div id="ed-lightbox" class="lightbox" hidden>
     <canvas id="ed-lightbox-canvas"></canvas>
-    <div class="lightbox-tip">再点一下关闭</div>
+    <div class="lightbox-tip" data-i18n="ed.lightboxTip">再点一下关闭</div>
   </div>
 </section>
 
-<!-- 新建书本 -->
+<!-- 新建书本 / New book -->
 <dialog id="dlg-new" class="dlg">
   <form method="dialog" id="new-form">
-    <h2>新建书本</h2>
-    <label>书名
+    <h2 data-i18n="new.title">新建书本</h2>
+    <label data-i18n-label="new.name">书名
       <input id="new-name" type="text" maxlength="80" required>
     </label>
-    <label>开本
+    <label data-i18n-label="new.aspect">开本
       <select id="new-aspect">
-        <option value="0.75" selected>3:4 竖版</option>
-        <option value="0.7071">A4</option>
-        <option value="0.6667">2:3 竖版（32 开）</option>
-        <option value="0.6944">16 开</option>
-        <option value="1">1:1 方图</option>
+        <option value="0.75" selected data-i18n="new.aspect.34">3:4 竖版</option>
+        <option value="0.7071" data-i18n="new.aspect.a4">A4</option>
+        <option value="0.6667" data-i18n="new.aspect.23">2:3 竖版（32 开）</option>
+        <option value="0.6944" data-i18n="new.aspect.16">16 开</option>
+        <option value="1" data-i18n="new.aspect.11">1:1 方图</option>
       </select>
     </label>
-    <label>默认滤镜
+    <label data-i18n-label="new.filter">默认滤镜
       <select id="new-filter">
-        <option value="enhance" selected>增强</option>
-        <option value="original">原图</option>
-        <option value="bw">黑白</option>
+        <option value="enhance" selected data-i18n="ed.filter.enhance">增强</option>
+        <option value="original" data-i18n="ed.filter.original">原图</option>
+        <option value="bw" data-i18n="ed.filter.bw">黑白</option>
       </select>
     </label>
     <div class="dlg-actions">
-      <button value="cancel" class="ghost">取消</button>
-      <button id="new-ok" value="ok" class="primary">创建并开始拍</button>
+      <button value="cancel" class="ghost" data-i18n="common.cancel">取消</button>
+      <button id="new-ok" value="ok" class="primary" data-i18n="new.create">创建并开始拍</button>
     </div>
   </form>
 </dialog>
 
-<!-- 导出 -->
+<!-- 导出 / Export -->
 <dialog id="dlg-export" class="dlg">
   <form method="dialog" id="export-form">
-    <h2>导出 PDF</h2>
-    <label>纸张
+    <h2 data-i18n="ex.title">导出 PDF</h2>
+    <label data-i18n-label="ex.paper">纸张
       <select id="ex-paper">
-        <option value="a4" selected>A4 统一（推荐）</option>
-        <option value="original">逐页原始尺寸</option>
+        <option value="a4" selected data-i18n="ex.paper.a4">A4 统一（推荐）</option>
+        <option value="original" data-i18n="ex.paper.original">逐页原始尺寸</option>
       </select>
     </label>
-    <label>质量
+    <label data-i18n-label="ex.quality">质量
       <select id="ex-quality">
-        <option value="draft">草稿（小、快）</option>
-        <option value="standard" selected>标准</option>
-        <option value="high">高清（大、慢）</option>
+        <option value="draft" data-i18n="ex.q.draft">草稿（小、快）</option>
+        <option value="standard" selected data-i18n="ex.q.standard">标准</option>
+        <option value="high" data-i18n="ex.q.high">高清（大、慢）</option>
       </select>
     </label>
-    <label>文件名
+    <label data-i18n-label="ex.name">文件名
       <input id="ex-name" type="text">
     </label>
     <label class="check">
       <input id="ex-ocr" type="checkbox">
-      写字图层（可搜索、能选中复制，逐页识别，慢一些）
+      <span data-i18n="ex.ocr">写字图层（可搜索、能选中复制，逐页识别，慢一些）</span>
     </label>
     <p id="ex-note" class="muted small"></p>
     <div class="dlg-actions">
-      <button value="cancel" class="ghost">取消</button>
-      <button id="ex-ok" value="ok" class="primary">开始导出</button>
+      <button value="cancel" class="ghost" data-i18n="common.cancel">取消</button>
+      <button id="ex-ok" value="ok" class="primary" data-i18n="ex.start">开始导出</button>
     </div>
   </form>
 </dialog>
 
-<!-- 设置 -->
+<!-- 设置 / Settings -->
 <dialog id="dlg-settings" class="dlg">
   <form method="dialog">
-    <h2>设置</h2>
-    <label>默认作者（写进 PDF 属性，可留空）
+    <h2 data-i18n="set.title">设置</h2>
+    <label data-i18n-label="set.author">默认作者（写进 PDF 属性，可留空）
       <input id="set-author" type="text" maxlength="60">
     </label>
-    <label>默认质量
+    <label data-i18n-label="set.quality">默认质量
       <select id="set-quality">
-        <option value="draft">草稿</option>
-        <option value="standard">标准</option>
-        <option value="high">高清</option>
+        <option value="draft" data-i18n="ex.q.draft">草稿</option>
+        <option value="standard" data-i18n="ex.q.standard">标准</option>
+        <option value="high" data-i18n="ex.q.high">高清</option>
+      </select>
+    </label>
+    <label data-i18n-label="set.lang">语言 / Language
+      <select id="set-lang">
+        <option value="zh">中文</option>
+        <option value="en">English</option>
       </select>
     </label>
     <div class="dlg-actions">
-      <button id="btn-logout" class="ghost">退出登录</button>
-      <button value="ok" class="primary">好</button>
+      <button id="btn-logout" class="ghost" data-i18n="set.logout">退出登录</button>
+      <button value="ok" class="primary" data-i18n="common.ok">好</button>
     </div>
   </form>
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text">处理中…</span><button id="busy-cancel" class="ghost" hidden>取消</button></div>
+<div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text" data-i18n="ed.busy">处理中…</span><button id="busy-cancel" class="ghost" hidden data-i18n="common.cancel">取消</button></div>
 
 <script type="module" src="/src/main.js"></script>
 </body>

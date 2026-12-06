@@ -1,8 +1,8 @@
 # OpenScan2EBook
 
-用手机或电脑的浏览器把纸质书拍下来，自动裁正、增强，导出成尺寸统一、能正常翻看的 PDF。局域网自部署，数据只留在自己家里。
+**中文** | [English](README.en.md)
 
-Turn a paper book into a readable PDF using nothing but a browser — phone to capture, desktop to clean up, everything stays on your own LAN.
+用手机或电脑的浏览器把纸质书拍下来，自动裁正、增强，导出成尺寸统一、能正常翻看的 PDF。局域网自部署，数据只留在自己家里。
 
 ## 它解决什么问题
 
@@ -62,6 +62,7 @@ Turn a paper book into a readable PDF using nothing but a browser — phone to c
 - 书内检索：搜关键词 → 按页列命中摘要 → 点结果弹该页大图，命中处高亮
 - 导出复用已识别的文字：识别过的书导出带文字层几乎瞬时完成
 - 局域网访问口令（cookie 30 天），同一 Wi-Fi 下别人连上也翻不了你的书
+- 界面中英双语：设置里切，或访问时加 `?lang=en`（`?lang=zh` 切回中文），选择记在本机
 
 ## 快速开始
 
