@@ -129,6 +129,7 @@ async function main() {
     await s.wait(`document.querySelector('.view.active')?.id === 'view-library'`, 15000, '登录成功');
   }
   log('登录成功');
+  await s.eval(`localStorage.clear(); true`); // 别被上一轮留下的模式/框影响
 
   // 2. 新建书本
   await s.eval(`document.getElementById('btn-new').click(); true`);

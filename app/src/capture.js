@@ -1,14 +1,20 @@
 /**
- * 拍照页：取景框 + 快门 + 上传队列。
- * 这里只负责"拍全"——拍下来的整帧（含框坐标）直接上传，裁正留给电脑端。
+ * 拍照页：可缩放取景框 + 单/双页 + 快门 + 上传队列。
+ *
+ * 快门只保留框内的画面（双页模式再对半切），所以传上去的图就是页面本身，
+ * 电脑端打开就能直接确认，透视微调只是补救手段。
  */
 
 import { api } from './api.js';
 import { fitCanvas, toBlob, canvasOf } from './imageops.js';
+import { detectEdges, warmEdge } from './edge.js';
 import { $, toast, prefs } from './ui.js';
 
-const MAX_EDGE = 2400;
+const MAX_EDGE = 2600;
 const ASPECTS = [0.75, 0.7071, 0.6667, 1];
+const CORNER_HIT = 44;
+
+const fullCorners = [0, 0, 1, 0, 1, 1, 0, 1];
 
 export async function initCapture(bookId) {
   const { book } = await api.book(bookId);
@@ -20,12 +26,19 @@ export async function initCapture(bookId) {
 
   let pages = book.pages.slice();
   let aspect = ASPECTS.includes(book.aspect) ? book.aspect : 0.75;
+  let mode = prefs.get('captureMode') === 'double' ? 'double' : 'single';
   let facing = 'environment';
   let stream = null;
   let started = false;
-  let queue = []; // {key, blob, corners, url, state}
+  let queue = [];
   let uploading = false;
   let wakeLock = null;
+
+  let box = null; // {x,y,w,h} 单位是 overlay 的 CSS 像素
+  let drag = null;
+  let autoOn = false;
+  let autoTimer = null;
+  let autoBusy = false;
 
   $('cap-name').textContent = book.name;
   paintChips();
@@ -51,7 +64,7 @@ export async function initCapture(bookId) {
       });
       video.srcObject = stream;
       await video.play();
-      // 有些设备（尤其虚拟机、无摄像头的电脑）会给出离谱的低分辨率，退一步重开
+      // 有些设备（虚拟机、无摄像头的电脑）会给出离谱的低分辨率，退一步重开
       if (video.videoWidth && video.videoWidth < 320) {
         stream.getTracks().forEach((track) => track.stop());
         stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
@@ -60,7 +73,7 @@ export async function initCapture(bookId) {
       }
       started = true;
       resizeOverlay();
-      drawGuide();
+      resetBox();
       hint.classList.remove('gone');
       setTimeout(() => hint.classList.add('gone'), 4000);
     } catch (err) {
@@ -70,6 +83,9 @@ export async function initCapture(bookId) {
   }
 
   function stopCamera() {
+    autoOn = false;
+    clearInterval(autoTimer);
+    paintChips();
     if (stream) {
       stream.getTracks().forEach((track) => track.stop());
       stream = null;
@@ -88,34 +104,91 @@ export async function initCapture(bookId) {
     overlay.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function guideRect() {
-    const width = overlay.clientWidth;
-    const height = overlay.clientHeight;
-    const maxW = width * 0.92;
-    const maxH = height * 0.58;
-    let w = maxW;
-    let h = w / aspect;
+  function bounds() {
+    return { w: overlay.clientWidth, h: overlay.clientHeight };
+  }
+
+  /** 单页是页面比例，双页是两页并排（宽 = 2 × 页宽）。 */
+  function targetRatio() {
+    return mode === 'double' ? aspect * 2 : aspect;
+  }
+
+  function clampBox(next) {
+    const { w: W, h: H } = bounds();
+    const pad = 6;
+    const minW = Math.min(W * 0.24, 180);
+    let w = Math.min(Math.max(next.w, minW), W - pad * 2);
+    let h = w / (next.w / next.h || 1);
+    const maxH = H - pad * 2;
     if (h > maxH) {
       h = maxH;
-      w = h * aspect;
+      w = h * (next.w / next.h || 1);
     }
-    return { x: (width - w) / 2, y: height * 0.44 - h / 2, w, h };
+    const x = Math.min(Math.max(next.x, pad), W - pad - w);
+    const y = Math.min(Math.max(next.y, pad), H - pad - h);
+    return { x, y, w, h };
+  }
+
+  /** 从「居中 + 高度占 X%」开始，并把上次拖过的大小捡回来。 */
+  function resetBox() {
+    const { w: W, h: H } = bounds();
+    if (!W || !H) return;
+    const saved = prefs.get(`guideBox.${mode}`);
+    const ratio = targetRatio();
+    let h = H * 0.52;
+    let w = h * ratio;
+    if (w > W * 0.94) {
+      w = W * 0.94;
+      h = w / ratio;
+    }
+    if (saved && saved.w > 0 && saved.h > 0 && saved.cx > 0) {
+      w = saved.w * W;
+      h = saved.h * H;
+      const ratioNow = w / h;
+      if (Math.abs(ratioNow - ratio) / ratio > 0.08) h = w / ratio; // 换了模式就按新比例修正
+    }
+    const cx = saved && saved.cx > 0 ? saved.cx * W : W / 2;
+    const cy = saved && saved.cy > 0 ? saved.cy * H : H * 0.44;
+    box = clampBox({ x: cx - w / 2, y: cy - h / 2, w, h });
+    drawGuide();
+  }
+
+  function saveBox() {
+    const { w: W, h: H } = bounds();
+    if (!box || !W || !H) return;
+    prefs.set(`guideBox.${mode}`, {
+      cx: (box.x + box.w / 2) / W,
+      cy: (box.y + box.h / 2) / H,
+      w: box.w / W,
+      h: box.h / H,
+    });
+  }
+
+  function boxCorners() {
+    return [
+      [box.x, box.y],
+      [box.x + box.w, box.y],
+      [box.x + box.w, box.y + box.h],
+      [box.x, box.y + box.h],
+    ];
   }
 
   function drawGuide() {
     const ctx = overlay.getContext('2d');
-    const width = overlay.clientWidth;
-    const height = overlay.clientHeight;
-    ctx.clearRect(0, 0, width, height);
+    const { w: W, h: H } = bounds();
+    ctx.clearRect(0, 0, W, H);
     if (!started) return;
-
-    const g = guideRect();
+    if (!box) {
+      if (W && H) resetBox(); // 视图刚显示时量不到尺寸，这里补一次
+      return;
+    }
+    overlay.dataset.box = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.w)},${Math.round(box.h)}`;
 
     // 框外压暗
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0, width, height);
-    ctx.rect(g.x + g.w, g.y, -g.w, g.h);
+    ctx.rect(0, 0, W, H);
+    ctx.rect(box.x + box.w, box.y, -box.w, box.h);
     ctx.fillStyle = 'rgba(0,0,0,.52)';
     ctx.fill('evenodd');
     ctx.restore();
@@ -125,20 +198,33 @@ export async function initCapture(bookId) {
     ctx.setLineDash([7, 6]);
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = 'rgba(255,255,255,.9)';
-    ctx.strokeRect(g.x, g.y, g.w, g.h);
+    ctx.strokeRect(box.x, box.y, box.w, box.h);
     ctx.restore();
 
-    // 四角角标
-    const arm = Math.min(26, g.w * 0.14);
+    // 双页模式：中间画一条分页线
+    if (mode === 'double') {
+      ctx.save();
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = 'rgba(96,165,250,.85)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(box.x + box.w / 2, box.y + 4);
+      ctx.lineTo(box.x + box.w / 2, box.y + box.h - 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 四角角标（拖它改大小）
+    const arm = Math.min(28, box.w * 0.12, box.h * 0.12);
     ctx.save();
     ctx.strokeStyle = '#60a5fa';
     ctx.lineWidth = 3.5;
     ctx.lineCap = 'round';
     const corners = [
-      [g.x, g.y, 1, 1],
-      [g.x + g.w, g.y, -1, 1],
-      [g.x + g.w, g.y + g.h, -1, -1],
-      [g.x, g.y + g.h, 1, -1],
+      [box.x, box.y, 1, 1],
+      [box.x + box.w, box.y, -1, 1],
+      [box.x + box.w, box.y + box.h, -1, -1],
+      [box.x, box.y + box.h, 1, -1],
     ];
     for (const [x, y, dx, dy] of corners) {
       ctx.beginPath();
@@ -150,14 +236,69 @@ export async function initCapture(bookId) {
     ctx.restore();
   }
 
-  function paintChips() {
-    document.querySelectorAll('#guide-chips .chip').forEach((chip) => {
-      const value = Number(chip.dataset.aspect);
-      chip.setAttribute('aria-pressed', String(Math.abs(value - aspect) < 0.0005));
-    });
+  function pointerPos(event) {
+    const rect = overlay.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  /** 预览（cover 裁切）坐标 → 照片像素坐标的比例映射。 */
+  function hitTest(pos) {
+    const pts = boxCorners();
+    for (let i = 0; i < 4; i += 1) {
+      if (Math.hypot(pts[i][0] - pos.x, pts[i][1] - pos.y) <= CORNER_HIT) return i;
+    }
+    if (pos.x > box.x && pos.x < box.x + box.w && pos.y > box.y && pos.y < box.y + box.h) return 'move';
+    return -1;
+  }
+
+  function setAuto(on) {
+    autoOn = on;
+    clearInterval(autoTimer);
+    paintChips();
+    if (!on) return;
+    warmEdge();
+    autoTimer = setInterval(followPage, 750);
+    followPage();
+  }
+
+  /** AI 找边：把框贴到画面里的书页上。检测不到就不动。 */
+  async function followPage() {
+    if (!autoOn || autoBusy || !started || !video.videoWidth) return;
+    autoBusy = true;
+    try {
+      const small = canvasOf(720, Math.round((720 * video.videoHeight) / video.videoWidth));
+      small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
+      const quad = await detectEdges(small);
+      if (!quad) return;
+      const map = coverMap();
+      const toCss = (nx, ny) => [map.ox + nx * map.vw * map.scale, map.oy + ny * map.vh * map.scale];
+      const pts = [0, 1, 2, 3].map((i) => toCss(quad[i * 2], quad[i * 2 + 1]));
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      const padX = (Math.max(...xs) - Math.min(...xs)) * 0.02;
+      const padY = (Math.max(...ys) - Math.min(...ys)) * 0.02;
+      const target = clampBox({
+        x: Math.min(...xs) - padX,
+        y: Math.min(...ys) - padY,
+        w: Math.max(...xs) - Math.min(...xs) + padX * 2,
+        h: Math.max(...ys) - Math.min(...ys) + padY * 2,
+      });
+      const k = box ? 0.4 : 1;
+      box = box
+        ? {
+            x: box.x + (target.x - box.x) * k,
+            y: box.y + (target.y - box.y) * k,
+            w: box.w + (target.w - box.w) * k,
+            h: box.h + (target.h - box.h) * k,
+          }
+        : target;
+      drawGuide();
+    } finally {
+      autoBusy = false;
+    }
+  }
+
+  // -------- 预览（cover 裁切）坐标 → 照片像素坐标的比例映射
+
   function coverMap() {
     const cssW = video.clientWidth;
     const cssH = video.clientHeight;
@@ -170,31 +311,41 @@ export async function initCapture(bookId) {
   // -------- 快门
 
   async function shoot() {
-    if (!started || !video.videoWidth) {
+    if (!started || !video.videoWidth || !box) {
       toast('摄像头还没准备好');
       return;
     }
     const map = coverMap();
-    const g = guideRect();
-    const scale = Math.min(1, MAX_EDGE / Math.max(map.vw, map.vh));
-    const canvas = canvasOf(map.vw * scale, map.vh * scale);
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    // 框（CSS 像素）→ 视频像素
+    const sx = Math.max(0, (box.x - map.ox) / map.scale);
+    const sy = Math.max(0, (box.y - map.oy) / map.scale);
+    const sw = Math.min(map.vw - sx, box.w / map.scale);
+    const sh = Math.min(map.vh - sy, box.h / map.scale);
+    if (sw < 40 || sh < 40) {
+      toast('框太小了，拉大一点');
+      return;
+    }
 
-    const pts = [
-      [g.x, g.y],
-      [g.x + g.w, g.y],
-      [g.x + g.w, g.y + g.h],
-      [g.x, g.y + g.h],
-    ].map(([x, y]) => [((x - map.ox) / map.scale) / map.vw, ((y - map.oy) / map.scale) / map.vh]);
+    const k = Math.min(1, MAX_EDGE / Math.max(sw, sh));
+    const crop = canvasOf(sw * k, sh * k);
+    crop.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
 
-    const corners = pts.flat().map((v) => Math.min(1, Math.max(0, v)));
-    const blob = await toBlob(canvas, 0.9);
-    enqueue(blob, corners);
+    if (mode === 'double') {
+      const half = Math.round(crop.width / 2);
+      const left = canvasOf(half, crop.height);
+      left.getContext('2d').drawImage(crop, 0, 0, half, crop.height, 0, 0, half, crop.height);
+      const right = canvasOf(crop.width - half, crop.height);
+      right.getContext('2d').drawImage(crop, half, 0, crop.width - half, crop.height, 0, 0, crop.width - half, crop.height);
+      enqueue(await toBlob(left, 0.9));
+      enqueue(await toBlob(right, 0.9));
+    } else {
+      enqueue(await toBlob(crop, 0.9));
+    }
   }
 
   // -------- 上传队列
 
-  function enqueue(blob, corners) {
+  function enqueue(blob, corners = fullCorners) {
     queue.push({
       key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       blob,
@@ -291,7 +442,7 @@ export async function initCapture(bookId) {
         const canvas = fitCanvas(bitmap, bitmap.width, bitmap.height, MAX_EDGE);
         bitmap.close?.();
         const blob = await toBlob(canvas, 0.9);
-        enqueue(blob, [0, 0, 1, 0, 1, 1, 0, 1]);
+        enqueue(blob);
       } catch (err) {
         toast(`这张读不了：${file.name}`);
       }
@@ -341,8 +492,72 @@ export async function initCapture(bookId) {
 
   const onResize = () => {
     resizeOverlay();
+    if (box) {
+      // 尺寸按比例跟着容器走
+      box = clampBox(box);
+    }
     drawGuide();
   };
+
+  // 拖框：角上拖 = 改大小（保持比例），框内拖 = 挪位置
+  const onPointDown = (event) => {
+    if (!box || !started) return;
+    const pos = pointerPos(event);
+    const hit = hitTest(pos);
+    if (hit === -1) return;
+    event.preventDefault();
+    overlay.setPointerCapture?.(event.pointerId);
+    drag = { hit, startPos: pos, startBox: { ...box } };
+    if (autoOn) setAuto(false); // 手动调过就以人为主
+  };
+
+  const onPointMove = (event) => {
+    if (!drag || !box) return;
+    event.preventDefault();
+    const pos = pointerPos(event);
+    const dx = pos.x - drag.startPos.x;
+    const dy = pos.y - drag.startPos.y;
+
+    if (drag.hit === 'move') {
+      box = clampBox({
+        x: drag.startBox.x + dx,
+        y: drag.startBox.y + dy,
+        w: drag.startBox.w,
+        h: drag.startBox.h,
+      });
+      drawGuide();
+      return;
+    }
+
+    const ratio = drag.startBox.w / drag.startBox.h;
+    const anchors = [
+      [drag.startBox.x + drag.startBox.w, drag.startBox.y + drag.startBox.h],
+      [drag.startBox.x, drag.startBox.y + drag.startBox.h],
+      [drag.startBox.x, drag.startBox.y],
+      [drag.startBox.x + drag.startBox.w, drag.startBox.y],
+    ];
+    const [ax, ay] = anchors[drag.hit];
+    let w = Math.abs(pos.x - ax);
+    let h = Math.abs(pos.y - ay);
+    if (w / h > ratio) h = w / ratio;
+    else w = h * ratio;
+    const x = pos.x < ax ? ax - w : ax;
+    const y = pos.y < ay ? ay - h : ay;
+    box = clampBox({ x, y, w, h });
+    drawGuide();
+  };
+
+  const onPointUp = (event) => {
+    if (!drag) return;
+    drag = null;
+    overlay.releasePointerCapture?.(event.pointerId);
+    saveBox();
+  };
+
+  on(overlay, 'pointerdown', onPointDown);
+  on(overlay, 'pointermove', onPointMove);
+  on(overlay, 'pointerup', onPointUp);
+  on(overlay, 'pointercancel', onPointUp);
 
   on($('btn-shutter'), 'click', shoot);
   on($('btn-flip'), 'click', async () => {
@@ -365,25 +580,48 @@ export async function initCapture(bookId) {
     location.hash = `#/book/${bookId}`;
   });
 
-  document.querySelectorAll('#guide-chips .chip').forEach((chip) => {
+  document.querySelectorAll('#mode-chips .chip').forEach((chip) => {
+    on(chip, 'click', () => {
+      mode = chip.dataset.mode === 'double' ? 'double' : 'single';
+      prefs.set('captureMode', mode);
+      paintChips();
+      resetBox();
+    });
+  });
+
+  document.querySelectorAll('#aspect-chips .chip').forEach((chip) => {
     on(chip, 'click', () => {
       aspect = Number(chip.dataset.aspect) || 0.75;
       prefs.set('guideAspect', aspect);
       paintChips();
-      drawGuide();
+      resetBox();
     });
   });
+
+  on($('btn-auto-frame'), 'click', () => setAuto(!autoOn));
 
   on(window, 'resize', onResize);
   on(window, 'orientationchange', onResize);
   on(document, 'visibilitychange', onVisibility);
   on(window, 'beforeunload', guardUnload);
 
+  function paintChips() {
+    document.querySelectorAll('#mode-chips .chip').forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(chip.dataset.mode === mode));
+    });
+    document.querySelectorAll('#aspect-chips .chip').forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(Math.abs(Number(chip.dataset.aspect) - aspect) < 0.0005));
+    });
+    const auto = $('btn-auto-frame');
+    if (auto) auto.setAttribute('aria-pressed', String(autoOn));
+  }
+
   await openCamera();
   requestWakeLock();
 
   return () => {
     unbinds.forEach((fn) => fn());
+    clearInterval(autoTimer);
     stopCamera();
     releaseWakeLock();
     queue.forEach((item) => URL.revokeObjectURL(item.url));

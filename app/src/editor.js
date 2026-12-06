@@ -16,10 +16,12 @@ import {
   rotateCorners,
   rotateCanvas,
 } from './imageops.js';
+import { detectEdges, warmEdge } from './edge.js';
 import { $, toast, busy, idle } from './ui.js';
 
 const WORK_EDGE = 2400;
 const PREVIEW_EDGE = 820;
+const SAVE_DELAY = 600;
 
 function crop(source, sx, sy, sw, sh) {
   const out = canvasOf(sw, sh);
@@ -45,15 +47,19 @@ export async function initEditor(bookId, pageId) {
 
   let base = null;
   let corners = Array.isArray(page.corners) && page.corners.length === 8 ? page.corners.slice() : null;
-  let filter = page.status === 'done' && book.filter ? book.filter : book.filter || 'enhance';
-  let brightness = 0;
+  let filter = page.filter || book.filter || 'enhance';
+  let brightness = Number.isFinite(page.brightness) ? page.brightness : 0;
   let previewTimer = null;
   let previewToken = 0;
+  let saveTimer = null;
+  let dirty = false;
   let working = false;
   let drag = null;
 
   $('ed-title').textContent = book.name;
   $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页${page.status === 'done' ? ' · 已处理' : ''}`;
+  $('ed-bright').value = String(brightness);
+  $('ed-bright-val').textContent = String(brightness);
   paintChips();
 
   // -------- 载入原图
@@ -65,9 +71,11 @@ export async function initEditor(bookId, pageId) {
 
   if (!corners) {
     corners = (await detect(base)) || fullCorners.slice();
+    dirty = true;
   }
   syncOverlay();
   schedulePreview();
+  warmEdge();
 
   function paintBase() {
     canvas.width = base.width;
@@ -129,7 +137,9 @@ export async function initEditor(bookId, pageId) {
   }
 
   function onHandleUp() {
+    if (!drag) return;
     drag = null;
+    markDirty();
   }
 
   // -------- 预览
@@ -161,6 +171,45 @@ export async function initEditor(bookId, pageId) {
     } catch (err) {
       $('ed-size').textContent = '预览失败，四角可能重叠了';
     }
+  }
+
+  // -------- 记住这次调整（下次点进来还是这个样子）
+
+  function markDirty() {
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveEdits, SAVE_DELAY);
+  }
+
+  async function saveEdits() {
+    if (!dirty) return;
+    dirty = false;
+    try {
+      const patch = { corners, filter, brightness };
+      if (page.status === 'done') patch.status = 'new'; // 改过就得重新确认
+      const { page: fresh } = await api.patchPage(bookId, pageId, patch);
+      page.corners = fresh.corners;
+      page.filter = fresh.filter;
+      page.brightness = fresh.brightness;
+      if (fresh.status !== page.status) {
+        page.status = fresh.status;
+        $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页 · 调整待确认`;
+      }
+      flashSaved();
+    } catch (err) {
+      dirty = true;
+      toast(err.message || '保存调整失败', 3000);
+    }
+  }
+
+  function flashSaved() {
+    const el = $('ed-saved');
+    if (!el) return;
+    el.hidden = false;
+    clearTimeout(flashSaved.timer);
+    flashSaved.timer = setTimeout(() => {
+      el.hidden = true;
+    }, 1600);
   }
 
   // -------- 动作
@@ -201,11 +250,40 @@ export async function initEditor(bookId, pageId) {
       const looked = await applyLook(rectified, filter, brightness);
       const blob = await toBlob(looked, 0.92);
       await api.putPage(bookId, pageId, blob, { status: 'done' });
+      await api.patchPage(bookId, pageId, { corners, filter, brightness, status: 'done' });
       page.status = 'done';
+      page.corners = corners.slice();
+      page.filter = filter;
+      page.brightness = brightness;
+      dirty = false;
+      clearTimeout(saveTimer);
       toast(`第 ${index + 1} 页已保存 · ${looked.width}×${looked.height}`);
       goNext();
     } catch (err) {
       toast(err.message || '保存失败', 3500);
+    } finally {
+      working = false;
+      idle();
+    }
+  }
+
+  async function autoDetect() {
+    if (working) return;
+    working = true;
+    busy('正在找页边…');
+    try {
+      const quad = (await detectEdges(base)) || (await detect(base));
+      if (!quad) {
+        toast('没找到页边，手动拖四角吧', 3000);
+        return;
+      }
+      corners = quad;
+      paintOverlay();
+      schedulePreview();
+      markDirty();
+      toast('已吸附到页面边缘');
+    } catch (err) {
+      toast(err.message || '找边失败', 3000);
     } finally {
       working = false;
       idle();
@@ -252,12 +330,14 @@ export async function initEditor(bookId, pageId) {
     paintBase();
     syncOverlay();
     schedulePreview();
+    markDirty();
   }
 
   function resetCorners() {
     corners = fullCorners.slice();
     paintOverlay();
     schedulePreview();
+    markDirty();
   }
 
   // -------- 事件
@@ -295,6 +375,7 @@ export async function initEditor(bookId, pageId) {
 
   on($('btn-ed-confirm'), 'click', confirmPage);
   on($('btn-ed-skip'), 'click', goSkip);
+  on($('btn-ed-auto'), 'click', autoDetect);
   on($('btn-ed-rotate'), 'click', rotate);
   on($('btn-ed-reset'), 'click', resetCorners);
   on($('btn-ed-split'), 'click', splitPage);
@@ -305,18 +386,22 @@ export async function initEditor(bookId, pageId) {
     brightness = Number(event.target.value);
     $('ed-bright-val').textContent = String(brightness);
     schedulePreview();
+    markDirty();
   });
   document.querySelectorAll('#ed-filter .chip').forEach((chip) => {
     on(chip, 'click', () => {
       filter = chip.dataset.filter;
       paintChips();
       schedulePreview();
+      markDirty();
     });
   });
 
   return () => {
     clearTimeout(previewTimer);
+    clearTimeout(saveTimer);
     previewToken += 1;
+    if (dirty) saveEdits(); // 离开前把没落盘的调整补上
     binds.forEach((fn) => fn());
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onResize);

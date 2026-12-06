@@ -60,6 +60,8 @@ MIME = {
     ".webmanifest": "application/manifest+json",
     ".txt": "text/plain; charset=utf-8",
     ".map": "application/json; charset=utf-8",
+    ".onnx": "application/octet-stream",
+    ".tflite": "application/octet-stream",
 }
 
 _lock = threading.Lock()
@@ -150,6 +152,8 @@ def public_page(book_id: str, page: dict, index: int) -> dict:
         "width": page.get("width", 0),
         "height": page.get("height", 0),
         "corners": page.get("corners"),
+        "filter": page.get("filter"),
+        "brightness": page.get("brightness", 0),
         "updated": stamp,
         "rawUrl": media_url(book_id, "raw", page["id"], stamp),
         "pageUrl": media_url(book_id, "page", page["id"], stamp) if page.get("hasPage") else None,
@@ -500,6 +504,10 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 if isinstance(data.get("corners"), list) and len(data["corners"]) == 8:
                     page["corners"] = [float(v) for v in data["corners"]]
+                if data.get("filter") in ("original", "enhance", "bw"):
+                    page["filter"] = data["filter"]
+                if isinstance(data.get("brightness"), (int, float)):
+                    page["brightness"] = max(-100, min(100, int(data["brightness"])))
                 if data.get("status") in ("new", "done"):
                     page["status"] = data["status"]
                 page["updated"] = time.time()

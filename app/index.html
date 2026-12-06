@@ -64,13 +64,20 @@
   </header>
 
   <div class="guide-chips" id="guide-chips">
-    <button class="chip" data-aspect="0.75">3:4</button>
-    <button class="chip" data-aspect="0.7071">A4</button>
-    <button class="chip" data-aspect="0.6667">2:3</button>
-    <button class="chip" data-aspect="1">1:1</button>
+    <div class="chip-group" id="mode-chips">
+      <button class="chip" data-mode="single">单页</button>
+      <button class="chip" data-mode="double">双页</button>
+    </div>
+    <button class="chip" id="btn-auto-frame" title="自动把框贴到页面上">AI 框选</button>
+    <div class="chip-group" id="aspect-chips">
+      <button class="chip" data-aspect="0.75">3:4</button>
+      <button class="chip" data-aspect="0.7071">A4</button>
+      <button class="chip" data-aspect="0.6667">2:3</button>
+      <button class="chip" data-aspect="1">1:1</button>
+    </div>
   </div>
 
-  <div id="cap-hint" class="cap-hint">把整页书放进框里，尽量压平</div>
+  <div id="cap-hint" class="cap-hint">拖角改框大小 · 框内拖动挪位置 · 只保留框里的画面</div>
 
   <footer class="cap-bottom">
     <div id="filmstrip" class="filmstrip"></div>
@@ -154,9 +161,11 @@
         <label class="ed-label">预览</label>
         <div class="ed-preview"><canvas id="ed-preview"></canvas></div>
         <div id="ed-size" class="muted small"></div>
+        <div id="ed-saved" class="muted small" hidden>已保存调整</div>
       </div>
 
       <div class="ed-group btn-row wrap">
+        <button id="btn-ed-auto" class="ghost">AI 找边</button>
         <button id="btn-ed-rotate" class="ghost">旋转 90°</button>
         <button id="btn-ed-reset" class="ghost">重置四角</button>
         <button id="btn-ed-split" class="ghost">切成两页</button>
