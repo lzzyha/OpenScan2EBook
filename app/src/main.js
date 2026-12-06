@@ -244,7 +244,9 @@ async function runExport() {
   if (!book) return;
   const paper = $('ex-paper').value;
   const quality = $('ex-quality').value;
+  const withOcr = $('ex-ocr').checked;
   const filename = ($('ex-name').value || '').trim() || pdfFilename(book.name);
+  prefs.set('ocr', withOcr ? '1' : '0');
 
   let cancelled = false;
   cancelExport = () => {
@@ -252,14 +254,15 @@ async function runExport() {
   };
   $('busy-cancel').hidden = false;
 
-  busy(`正在生成 PDF 0/${book.pages.length}`);
+  busy(withOcr ? '正在加载识别模型…' : `正在生成 PDF 0/${book.pages.length}`);
   try {
     const blob = await exportPdf({
       pages: book.pages,
       paper,
       quality,
       title: book.name,
-      onProgress: (done, total) => busyText(`正在生成 PDF ${done}/${total}`),
+      ocr: withOcr,
+      onProgress: (done, total, hint) => busyText(hint || `正在生成 PDF ${done}/${total}`),
       isCancelled: () => cancelled,
     });
     download(blob, filename);
@@ -347,6 +350,7 @@ function wireButtons() {
     }
     $('ex-name').value = pdfFilename(current.book.name);
     $('ex-quality').value = prefs.get('quality', 'standard');
+    $('ex-ocr').checked = prefs.get('ocr', '0') === '1';
     const left = current.book.pageCount - current.book.doneCount;
     $('ex-note').textContent = left > 0
       ? `还有 ${left} 页没处理，会用原图直接导出。`

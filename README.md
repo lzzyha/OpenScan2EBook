@@ -40,7 +40,7 @@ Turn a paper book into a readable PDF using nothing but a browser — phone to c
 
 **一页两份图**：原图（raw）+ 成图（page）。成图随时能从原图重做，改坏了不心疼。
 
-## 功能（v1.2）
+## 功能（2.0 开发中）
 
 - 书本列表、新建书本（书名默认当前时间，可选开本与默认滤镜）、重命名、删除
 - 手机端可调取景框：拖角改大小、框内拖动挪位置，尺寸记在本机；比例切换（3:4 / A4 / 2:3 / 1:1）
@@ -56,6 +56,7 @@ Turn a paper book into a readable PDF using nothing but a browser — phone to c
 - 对开双页一键切成两页
 - 页面网格：状态角标、拖拽排序、单页删除
 - 导出 PDF：A4 统一 / 逐页原始尺寸，三档质量，流式写页，带进度可取消
+- 导出可选「写字图层」：本地 PaddleOCR（PP-OCRv5 mobile）逐页识别，PDF 里叠隐形文字，Ctrl+F 能搜、能选中复制，版式不动（1600×2200 的页约 8–10 秒）
 - 局域网访问口令（cookie 30 天），同一 Wi-Fi 下别人连上也翻不了你的书
 
 ## 快速开始
@@ -78,8 +79,9 @@ Windows 上直接双击 `启动OpenScan2EBook.bat`。启动窗口会打印地址
 app/      前端站点（原生 ES 模块，无构建步骤）
   vendor/docscan/  Rust → WebAssembly 图像处理核心（检测 / 裁正 / 滤镜 / PDF）
   vendor/edge/     DocAligner LCNet100 ONNX 模型（AI 找边，Apache-2.0）
+  vendor/ocr/      PaddleOCR PP-OCRv5 mobile 检测 + 识别模型（文字层，Apache-2.0）
   vendor/ort/      onnxruntime-web 的 wasm 运行时（MIT）
-  src/             拍照、处理、导出、接口
+  src/             拍照、处理、识别、导出、接口
 server/   后端（Python 标准库，零依赖）
 books/    书籍数据（gitignore，不入库）
 docs/     需求说明、部署说明
@@ -87,7 +89,7 @@ tools/    证书脚本
 _test/    端到端冒烟脚本（需要 Chrome）
 ```
 
-仓库里带 ~16 MB 的模型与运行时，克隆下来即可离线使用，不需要额外下载。第三方组件的来源与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+仓库里带 ~37 MB 的模型与运行时（找边 4.8 MB + OCR 21.5 MB + wasm 运行时），克隆下来即可离线使用，不需要额外下载。第三方组件的来源与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 文档
 
@@ -102,7 +104,7 @@ _test/    端到端冒烟脚本（需要 Chrome）
 
 ## 路线图
 
-2.0：OCR 文字层与全书检索（离线，可搜索 PDF）、去手指、弯曲页面展平、按中缝智能切分双页、多设备并发提示、EPUB。
+2.0 已在做：OCR 文字层（可搜索 PDF）✅；接着：全书文本检索、导出 TXT/Markdown、去手指、弯曲页面展平、按中缝智能切分双页、多设备并发提示、EPUB。
 
 ## 许可证
 

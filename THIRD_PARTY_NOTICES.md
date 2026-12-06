@@ -21,6 +21,19 @@
 - SHA-256：`f4117b786e3a18470f3865c93f3c2bd69d9b998edd60f385574a5c665e79594e`
 - 预处理/后处理参考官方 ONNX 示例（BGR、256×256、ImageNet 均值方差；热力图取峰值邻域加权质心）。
 
+## app/vendor/ocr/
+
+OCR 文字识别模型（PP-OCRv5 mobile，检测 + 识别），ONNX 格式，跑在浏览器里。
+
+- 项目：PaddleOCR — https://github.com/PaddlePaddle/PaddleOCR
+- 发布页（ONNX 转换版）：RapidOCR — https://github.com/RapidAI/RapidOCR
+- 许可：Apache License 2.0
+- 文件：
+  - `ppocr_v5_det.onnx`（ch_PP-OCRv5_det_mobile），4,819,576 字节，SHA-256 `4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae`
+  - `ppocr_v5_rec.onnx`（ch_PP-OCRv5_rec_mobile），16,631,306 字节，SHA-256 `5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5`
+  - `ppocrv5_dict.txt`（字符表），74,012 字节，SHA-256 `d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b`
+- 预处理/后处理按 PaddleOCR 官方流程：检测输入 RGB、缩到长边 ≤ 960、ImageNet 均值方差归一化，DB 概率图二值化取连通域并按面积周长比例外扩；识别输入高 48、`(x/255-0.5)/0.5` 归一化、CTC 贪心解码。
+
 ## app/vendor/ort/
 
 ONNX Runtime Web 的 WebAssembly 运行时（`ort.wasm.min.mjs`、`ort-wasm-simd-threaded.mjs`、`ort-wasm-simd-threaded.wasm`）。

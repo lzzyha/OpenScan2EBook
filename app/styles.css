@@ -393,6 +393,11 @@ code { background: rgba(0,0,0,.06); padding: 1px 4px; border-radius: 4px; font-s
   background: #fff; color: var(--ink);
 }
 .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.dlg label.check {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: 13px; color: var(--ink); cursor: pointer;
+}
+.dlg label.check input { width: 16px; height: 16px; margin: 1px 0 0; padding: 0; flex: none; accent-color: var(--accent); }
 
 .toast {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);

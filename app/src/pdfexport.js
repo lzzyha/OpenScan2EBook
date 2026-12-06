@@ -6,6 +6,7 @@
 import init, { PdfBuilder } from '../vendor/docscan/docscan.js';
 import { fitCanvas, bitmapFromUrl } from './imageops.js';
 import { pageImage } from './api.js';
+import { recognize, warmOcr } from './ocr.js';
 
 export const QUALITY = {
   draft: { edge: 1200, jpeg: 70, label: '草稿' },
@@ -15,12 +16,15 @@ export const QUALITY = {
 
 export const MARGIN_PT = 18;
 
-export async function exportPdf({ pages, paper = 'a4', quality = 'standard', title = '', onProgress, isCancelled }) {
+export async function exportPdf({ pages, paper = 'a4', quality = 'standard', title = '', ocr = false, onProgress, isCancelled }) {
   await init();
   const cfg = QUALITY[quality] || QUALITY.standard;
   const builder = new PdfBuilder(paper, MARGIN_PT, cfg.jpeg, title || null);
 
   try {
+    // 文字层要先把模型拉起来（约 21 MB，只在第一次），失败就让调用方决定跳过还是中止
+    if (ocr) await warmOcr();
+
     for (let i = 0; i < pages.length; i += 1) {
       if (isCancelled && isCancelled()) throw new Error('已取消');
 
@@ -29,9 +33,19 @@ export async function exportPdf({ pages, paper = 'a4', quality = 'standard', tit
       const canvas = fitCanvas(bitmap, bitmap.width, bitmap.height, cfg.edge);
       bitmap.close?.();
 
+      let text = null;
+      if (ocr) {
+        const res = await recognize(canvas, {
+          onProgress: (line, lines) => onProgress?.(i + 1, pages.length, `第 ${i + 1} 页识别中 ${line}/${lines} 行`),
+        });
+        if (res.words.length) {
+          text = JSON.stringify({ words: res.words, width: res.width, height: res.height });
+        }
+      }
+
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      builder.addPage(new Uint8Array(image.data.buffer), canvas.width, canvas.height, null);
+      builder.addPage(new Uint8Array(image.data.buffer), canvas.width, canvas.height, text);
 
       onProgress?.(i + 1, pages.length);
       // 给 UI 一次喘息，进度条才能画出来
