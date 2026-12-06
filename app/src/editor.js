@@ -42,6 +42,7 @@ export async function initEditor(bookId, pageId) {
   const canvas = $('ed-base');
   const overlay = $('ed-overlay');
   const polygon = $('ed-poly');
+  const mask = $('ed-mask');
   const handles = $('ed-handles');
   const preview = $('ed-preview');
 
@@ -106,26 +107,42 @@ export async function initEditor(bookId, pageId) {
     const pts = corners.map((value, i) => value * (i % 2 === 0 ? w : h));
     polygon.setAttribute('points', `${pts[0]},${pts[1]} ${pts[2]},${pts[3]} ${pts[4]},${pts[5]} ${pts[6]},${pts[7]}`);
 
+    // 框外压暗：整幅矩形挖掉四边形（evenodd）
+    mask.setAttribute(
+      'd',
+      `M0 0H${w}V${h}H0Z M${pts[0]} ${pts[1]}L${pts[2]} ${pts[3]}L${pts[4]} ${pts[5]}L${pts[6]} ${pts[7]}Z`,
+    );
+
     if (!handles.childElementCount) {
       for (let i = 0; i < 4; i += 1) {
-        const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-        circle.setAttribute('r', '9');
-        circle.dataset.index = String(i);
-        handles.appendChild(circle);
+        const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        group.dataset.index = String(i);
+        const hit = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        hit.setAttribute('r', '22');
+        hit.setAttribute('class', 'hit');
+        const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        dot.setAttribute('r', '8');
+        dot.setAttribute('class', 'dot');
+        group.append(hit, dot);
+        handles.appendChild(group);
       }
     }
-    Array.from(handles.children).forEach((circle, i) => {
-      circle.setAttribute('cx', String(corners[i * 2] * w));
-      circle.setAttribute('cy', String(corners[i * 2 + 1] * h));
+    Array.from(handles.children).forEach((group, i) => {
+      const x = corners[i * 2] * w;
+      const y = corners[i * 2 + 1] * h;
+      Array.from(group.children).forEach((circle) => {
+        circle.setAttribute('cx', String(x));
+        circle.setAttribute('cy', String(y));
+      });
     });
   }
 
   function onHandleDown(event) {
-    const circle = event.target.closest('circle');
-    if (!circle) return;
+    const group = event.target.closest('#ed-handles g[data-index]');
+    if (!group) return;
     event.preventDefault();
-    drag = { i: Number(circle.dataset.index) };
-    circle.setPointerCapture?.(event.pointerId);
+    drag = { i: Number(group.dataset.index) };
+    group.setPointerCapture?.(event.pointerId);
   }
 
   function onHandleMove(event) {

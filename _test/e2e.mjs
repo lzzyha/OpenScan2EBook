@@ -169,7 +169,7 @@ async function main() {
   await s.wait(`document.getElementById('ed-base').width > 0 && !!document.getElementById('ed-size').textContent`, 25000, '处理页就绪');
   log('处理页就绪', await s.eval(`document.getElementById('ed-size').textContent`));
 
-  const corners = await s.eval(`Array.from(document.querySelectorAll('#ed-handles circle')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
+  const corners = await s.eval(`Array.from(document.querySelectorAll('#ed-handles .dot')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
   log('四角句柄', JSON.stringify(corners));
 
   // 拖一下左上角，验证拖拽链路

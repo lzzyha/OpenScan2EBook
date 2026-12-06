@@ -250,11 +250,11 @@ async function main() {
   await s.wait(`document.querySelector('.view.active')?.id === 'view-editor'`, 10000, '进入处理页');
   await s.wait(`document.getElementById('ed-base').width > 0`, 20000, '处理页就绪');
 
-  const before = await s.eval(`Array.from(document.querySelectorAll('#ed-handles circle')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
+  const before = await s.eval(`Array.from(document.querySelectorAll('#ed-handles .dot')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
   await s.eval(`document.getElementById('btn-ed-auto').click(); true`);
   await s.wait(`!/正在找页边/.test(document.getElementById('toast').textContent)`, 40000, 'AI 找边结束');
   log('AI 找边', await s.eval(`document.getElementById('toast').textContent`));
-  const after = await s.eval(`Array.from(document.querySelectorAll('#ed-handles circle')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
+  const after = await s.eval(`Array.from(document.querySelectorAll('#ed-handles .dot')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
   log('四角变化', JSON.stringify(before) + ' → ' + JSON.stringify(after));
 
   await s.eval(`document.querySelector('#ed-filter .chip[data-filter="bw"]').click(); true`);
@@ -272,7 +272,7 @@ async function main() {
   await s.wait(`document.getElementById('ed-base').width > 0`, 20000, '处理页就绪');
   const chip = await s.eval(`document.querySelector('#ed-filter .chip[data-filter="bw"]').getAttribute('aria-pressed')`);
   const bright = await s.eval(`document.getElementById('ed-bright').value`);
-  const restored = await s.eval(`Array.from(document.querySelectorAll('#ed-handles circle')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
+  const restored = await s.eval(`Array.from(document.querySelectorAll('#ed-handles .dot')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
   log('重新打开', `黑白=${chip} 亮度=${bright} 四角=${JSON.stringify(restored)}`);
   if (chip !== 'true' || bright !== '20') throw new Error('重开没有恢复上次的调整');
 

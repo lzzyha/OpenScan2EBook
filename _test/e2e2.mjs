@@ -119,7 +119,7 @@ await ev(`document.querySelectorAll('.page-card')[0].click(); true`);
 await wait(`document.querySelector('.view.active')?.id === 'view-editor'`, 10000, '处理页');
 await wait(`!!document.getElementById('ed-size').textContent`, 30000, '预览渲染');
 log('处理页预览', await ev(`document.getElementById('ed-size').textContent`));
-log('自动识别四角', JSON.stringify(await ev(`Array.from(document.querySelectorAll('#ed-handles circle')).map(c=>[+c.getAttribute('cx'),+c.getAttribute('cy')])`)));
+log('自动识别四角', JSON.stringify(await ev(`Array.from(document.querySelectorAll('#ed-handles .dot')).map(c=>[+c.getAttribute('cx'),+c.getAttribute('cy')])`)));
 
 // 换滤镜看看预览是否重算
 await ev(`document.querySelector('#ed-filter .chip[data-filter="bw"]').click(); true`);
