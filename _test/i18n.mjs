@@ -150,6 +150,13 @@ async function capture(tag) {
 
   const settings = await evalIn(page, `(() => { const s = document.getElementById('set-lang'); return s ? s.options.length : 0; })()`);
   check(`${tag} settings language select`, settings === 2, String(settings));
+
+  // 服务端错误文案也要跟着前端语言走（api.js 带 X-OSE-Lang）
+  const srvMsg = await evalIn(
+    page,
+    `(async () => { const { api } = await import('/src/api.js'); try { await api.book('000000000000'); return 'no-error'; } catch (e) { return e.message; } })()`,
+  );
+  check(`${tag} server error language`, srvMsg === (lang === 'zh' ? '书本不存在' : 'Book not found'), srvMsg);
 }
 
 // 设置里切语言：存下来、reload，界面整体变中文（URL 上的 ?lang 也要被清掉）

@@ -2,7 +2,7 @@
  * 后端接口。所有请求都带 cookie，401 统一抛 ApiError(401)。
  */
 
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -12,7 +12,8 @@ export class ApiError extends Error {
 }
 
 async function call(path, { method = 'GET', body, type } = {}) {
-  const init = { method, credentials: 'same-origin', headers: {} };
+  // X-OSE-Lang 让服务端的错误文案跟着界面语言走（比 Accept-Language 更准）
+  const init = { method, credentials: 'same-origin', headers: { 'X-OSE-Lang': getLang() } };
   if (body instanceof Blob) {
     init.body = body;
     init.headers['Content-Type'] = type || body.type || 'application/octet-stream';

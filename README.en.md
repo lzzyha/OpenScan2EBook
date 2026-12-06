@@ -62,7 +62,7 @@ The same book can be shot on the phone and edited on the desktop, or the other w
 - In-book search: search a keyword → hits per page with snippets → tap a hit to see that page enlarged with the hit highlighted
 - Export reuses recognized text: a book that has already been recognized exports with a text layer almost instantly
 - LAN access code (cookie for 30 days), so a neighbour on the same Wi-Fi still cannot open your books
-- Bilingual UI (Chinese / English): switch it in Settings, or open the app with `?lang=en` (`?lang=zh` for Chinese); the choice is remembered on the device
+- Bilingual UI (Chinese / English): switch it in Settings, or open the app with `?lang=en` (`?lang=zh` for Chinese); the choice is remembered on the device, and server-side error messages follow it too
 
 ## Quick start
 

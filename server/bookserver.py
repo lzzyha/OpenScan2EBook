@@ -67,6 +67,50 @@ MIME = {
 _lock = threading.Lock()
 
 
+# ---------------------------------------------------------------- 错误文案（中 / 英）
+
+# 前端会带 X-OSE-Lang（跟着界面语言走）；直接 curl 时退到 Accept-Language。
+MESSAGES = {
+    "login_bad": ("口令不对", "Wrong access code"),
+    "login_required": ("请先登录", "Sign in first"),
+    "book_missing": ("书本不存在", "Book not found"),
+    "page_missing": ("页面不存在", "Page not found"),
+    "no_query": ("要先给个查询词", "Enter a search term first"),
+    "not_found": ("没找到", "Not found"),
+    "empty_image": ("空图片", "Empty image"),
+    "body_too_large": ("上传太大了", "Upload is too large"),
+    "ocr_missing": ("这页还没识别", "This page has no text layer yet"),
+    "ocr_bad_fields": ("words / width / height 不齐", "words / width / height do not match"),
+    "ocr_too_many": ("词太多了，不像一页", "Too many words for a single page"),
+    "ids_not_array": ("ids 必须是数组", "ids must be an array"),
+    "method_not_allowed": ("不支持这个方法", "Method not allowed"),
+    "forbidden": ("不允许访问", "Forbidden"),
+    "server_error": ("服务器出错了", "Server error"),
+}
+
+
+def lang_of(header: str | None) -> str:
+    """'en-US,en;q=0.9' → 'en'，其余都算中文。"""
+    return "en" if (header or "").strip().lower().startswith("en") else "zh"
+
+
+def msg_for(key: str, lang: str) -> str:
+    pair = MESSAGES.get(key)
+    if not pair:
+        return key
+    return pair[1] if lang == "en" else pair[0]
+
+
+class HttpError(Exception):
+    """处理途中要直接回一个错误响应时抛它，route() 统一兜住。"""
+
+    def __init__(self, status: int, key: str, message: str | None = None) -> None:
+        super().__init__(key)
+        self.status = status
+        self.key = key
+        self.message = message
+
+
 # ---------------------------------------------------------------- 口令
 
 
@@ -86,8 +130,8 @@ def load_password(cli_password: str | None) -> str:
     os.makedirs(BOOKS_DIR, exist_ok=True)
     with open(ACCESS_FILE, "w", encoding="utf-8") as fh:
         fh.write(generated + "\n")
-    print(f"\n  ★ 已生成访问口令：{generated}")
-    print(f"    写在 {ACCESS_FILE}，可自行修改（改完重启服务）\n")
+    print(f"\n  ★ 访问口令 / Access code: {generated}")
+    print(f"    写在 / stored in {ACCESS_FILE}（改完重启 / restart after editing）\n")
     return generated
 
 
@@ -362,15 +406,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
 
-    def error(self, status: int, message: str) -> None:
-        self.send_json({"error": message}, status)
+    def error(self, status: int, key: str, message: str | None = None) -> None:
+        """key 是 MESSAGES 里的键；message 给了就直接用（比如 500 的异常原文）。"""
+        lang = lang_of(self.headers.get("X-OSE-Lang") or self.headers.get("Accept-Language"))
+        text = message if message is not None else msg_for(key, lang)
+        self.send_json({"error": text, "code": key}, status)
 
     def body(self, limit: int = 40 * 1024 * 1024) -> bytes:
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             return b""
         if length > limit:
-            raise ValueError("body too large")
+            raise HttpError(413, "body_too_large")
         chunks, left = [], length
         while left > 0:
             chunk = self.rfile.read(min(left, 1 << 20))
@@ -432,13 +479,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.media(path)
             if method in ("GET", "HEAD"):
                 return self.static(path)
-            return self.error(405, "method not allowed")
+            return self.error(405, "method_not_allowed")
         except (BrokenPipeError, ConnectionResetError):
             pass
+        except HttpError as exc:
+            try:
+                self.error(exc.status, exc.key, exc.message)
+            except Exception:
+                pass
         except Exception as exc:  # 兜底：绝不让一个坏请求把服务带崩
             self.log_message("ERROR %s %s -> %r", method, path, exc)
             try:
-                self.error(500, str(exc))
+                self.error(500, "server_error", str(exc))
             except Exception:
                 pass
 
@@ -452,7 +504,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.json_body()
             if str(data.get("password", "")) != PASSWORD:
                 time.sleep(0.4)  # 慢一点，别让人暴力猜
-                return self.error(401, "口令不对")
+                return self.error(401, "login_bad")
             token = make_token()
             return self.send_json(
                 {"ok": True},
@@ -463,7 +515,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_empty(headers={"Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"})
 
         if not self.authed():
-            return self.error(401, "请先登录")
+            return self.error(401, "login_required")
 
         if path == "/api/books":
             if method == "GET":
@@ -477,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 book = read_book(book_id)
             if not book:
-                return self.error(404, "书本不存在")
+                return self.error(404, "book_missing")
 
             if rest == "":
                 if method == "GET":
@@ -507,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
             if rest == "search" and method == "GET":
                 q = (query.get("q") or [""])[0]
                 if not q.strip():
-                    return self.error(400, "要先给个查询词")
+                    return self.error(400, "no_query")
                 with _lock:
                     return self.send_json(search_book(book, q[:80]))
 
@@ -519,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
             if pm:
                 return self.page_op(method, book, pm.group(1))
 
-        return self.error(404, "not found")
+        return self.error(404, "not_found")
 
     def create_book(self) -> None:
         data = self.json_body()
@@ -542,7 +594,7 @@ class Handler(BaseHTTPRequestHandler):
     def add_page(self, book: dict, query: dict) -> None:
         data = self.body()
         if not data:
-            return self.error(400, "空图片")
+            return self.error(400, "empty_image")
         width, height = jpeg_size(data)
         corners = None
         raw_corners = (query.get("corners") or [""])[0]
@@ -581,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
         pages = book.setdefault("pages", [])
         page = next((p for p in pages if p["id"] == page_id), None)
         if not page:
-            return self.error(404, "页面不存在")
+            return self.error(404, "page_missing")
         folders = book_dir(book["id"])
 
         if method == "DELETE":
@@ -644,19 +696,19 @@ class Handler(BaseHTTPRequestHandler):
             index = next(i for i, p in enumerate(pages) if p["id"] == page_id)
             return self.send_json({"page": public_page(book["id"], page, index)})
 
-        return self.error(405, "method not allowed")
+        return self.error(405, "method_not_allowed")
 
     def page_ocr(self, method: str, book: dict, page_id: str) -> None:
         """一页的文字层：读 / 存 / 删。识别在前端跑，服务端只负责落盘。"""
         pages = book.setdefault("pages", [])
         page = next((p for p in pages if p["id"] == page_id), None)
         if not page:
-            return self.error(404, "页面不存在")
+            return self.error(404, "page_missing")
 
         if method == "GET":
             data = read_ocr(book["id"], page_id)
             if not data:
-                return self.error(404, "这页还没识别")
+                return self.error(404, "ocr_missing")
             return self.send_json({"ocr": data})
 
         if method == "DELETE":
@@ -674,9 +726,9 @@ class Handler(BaseHTTPRequestHandler):
             width = data.get("width")
             height = data.get("height")
             if not isinstance(words, list) or not isinstance(width, (int, float)) or not isinstance(height, (int, float)):
-                return self.error(400, "words / width / height 不齐")
+                return self.error(400, "ocr_bad_fields")
             if len(words) > 20000:
-                return self.error(400, "词太多了，不像一页")
+                return self.error(400, "ocr_too_many")
             clean = []
             for w in words:
                 if not isinstance(w, dict) or not isinstance(w.get("text"), str):
@@ -704,13 +756,13 @@ class Handler(BaseHTTPRequestHandler):
                 write_book(book)
             return self.send_json({"ok": True, "chars": len(payload["text"]), "words": len(clean)})
 
-        return self.error(405, "method not allowed")
+        return self.error(405, "method_not_allowed")
 
     def reorder(self, book: dict) -> None:
         data = self.json_body()
         ids = data.get("ids")
         if not isinstance(ids, list):
-            return self.error(400, "ids 必须是数组")
+            return self.error(400, "ids_not_array")
         with _lock:
             pages = book.get("pages", [])
             by_id = {p["id"]: p for p in pages}
@@ -726,16 +778,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def media(self, path: str) -> None:
         if not self.authed():
-            return self.error(401, "请先登录")
+            return self.error(401, "login_required")
         parts = path.split("/")
         if len(parts) != 4:
-            return self.error(404, "not found")
+            return self.error(404, "not_found")
         book_id, filename = parts[2], parts[3]
         if not re.fullmatch(r"[0-9a-f]{12}", book_id) or not re.fullmatch(r"(raw|page)-[0-9a-f]{12}\.jpg", filename):
-            return self.error(404, "not found")
+            return self.error(404, "not_found")
         full = os.path.join(book_dir(book_id), filename)
         if not os.path.exists(full):
-            return self.error(404, "not found")
+            return self.error(404, "not_found")
         return self.send_file(full, "image/jpeg")
 
     def send_file(self, full: str, content_type: str) -> None:
@@ -762,7 +814,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.isdir(full):
             full = os.path.join(full, "index.html")
         if not os.path.exists(full):
-            return self.error(404, "not found")
+            return self.error(404, "not_found")
         ext = os.path.splitext(full)[1].lower()
         content_type = MIME.get(ext, "application/octet-stream")
         # 前端改一版就该立刻生效，所以静态文件一律协商缓存
@@ -814,21 +866,21 @@ def main() -> None:
         cert = os.path.join(CERT_DIR, "dev-cert.pem")
         key = os.path.join(CERT_DIR, "dev-key.pem")
         if not (os.path.exists(cert) and os.path.exists(key)):
-            print("缺少证书：.certs/dev-cert.pem 与 dev-key.pem，或用 --plain 启动")
+            print("缺少证书 / missing certificate: .certs/dev-cert.pem 与 dev-key.pem，或用 / or use --plain 启动")
             sys.exit(1)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
         httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
         scheme = "https"
 
-    print(f"\n  OpenScan2EBook 已启动")
-    print(f"    本机   {scheme}://127.0.0.1:{args.port}/")
-    print(f"    局域网 {scheme}://{lan_ip()}:{args.port}/")
-    print(f"    数据   {BOOKS_DIR}\n")
+    print(f"\n  OpenScan2EBook 已启动 / running")
+    print(f"    本机 / local    {scheme}://127.0.0.1:{args.port}/")
+    print(f"    局域网 / LAN    {scheme}://{lan_ip()}:{args.port}/")
+    print(f"    数据 / data     {BOOKS_DIR}\n")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\n  已停止")
+        print("\n  已停止 / stopped")
 
 
 if __name__ == "__main__":
