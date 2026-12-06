@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CDP = 'http://127.0.0.1:9223';
+const PASS = process.env.OSE_PASS || '000000';
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'shots');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(OUT, { recursive: true });
@@ -78,7 +79,7 @@ await sleep(1500);
 if (await ev(`!!document.getElementById('login-pass')`)) {
   const active = await ev(`document.querySelector('.view.active')?.id`);
   if (active === 'view-login') {
-    await ev(`document.getElementById('login-pass').value='test1234'; document.getElementById('login-form').requestSubmit(); true`);
+    await ev(`document.getElementById('login-pass').value=${PASS}; document.getElementById('login-form').requestSubmit(); true`);
     await wait(`document.querySelector('.view.active')?.id === 'view-library'`);
   }
 }

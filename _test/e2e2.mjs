@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CDP = 'http://127.0.0.1:9223';
+const PASS = process.env.OSE_PASS || '000000';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOAD_DIR = path.join(HERE, 'downloads');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -86,7 +87,7 @@ await sleep(1200);
 if (await ev(`!!document.getElementById('login-pass')`)) {
   const view = await ev(`document.querySelector('.view.active')?.id`);
   if (view === 'view-login') {
-    await ev(`document.getElementById('login-pass').value='test1234'; document.getElementById('login-form').requestSubmit(); true`);
+    await ev(`document.getElementById('login-pass').value=${PASS}; document.getElementById('login-form').requestSubmit(); true`);
     await wait(`document.querySelector('.view.active')?.id === 'view-library'`, 15000, '登录');
   }
 }

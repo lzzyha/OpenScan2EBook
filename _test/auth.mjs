@@ -4,6 +4,7 @@
  */
 
 const CDP = 'http://127.0.0.1:9223';
+const PASS = process.env.OSE_PASS || '000000';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const list = await (await fetch(`${CDP}/json/list`)).json();
 const target = list.find((t) => t.type === 'page');
@@ -56,7 +57,7 @@ await ev(`document.getElementById('login-pass').value='wrong'; document.getEleme
 await sleep(1200);
 log('错口令提示', await ev(`document.getElementById('login-err').textContent`));
 
-await ev(`document.getElementById('login-pass').value='test1234'; document.getElementById('login-form').requestSubmit(); true`);
+await ev(`document.getElementById('login-pass').value=${PASS}; document.getElementById('login-form').requestSubmit(); true`);
 const ok = await wait(`document.querySelector('.view.active')?.id === 'view-library'`);
 log('对口令进到列表', ok ? '是' : '否');
 

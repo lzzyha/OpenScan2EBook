@@ -50,8 +50,11 @@ export const api = {
     const qs = params.toString();
     return call(`/api/books/${id}/pages${qs ? `?${qs}` : ''}`, { method: 'POST', body: blob });
   },
-  putPage: (id, pid, blob, { status = 'done' } = {}) =>
-    call(`/api/books/${id}/pages/${pid}?status=${status}`, { method: 'PUT', body: blob }),
+  putPage: (id, pid, blob, { status = 'done', raw = false } = {}) => {
+    const params = new URLSearchParams({ status });
+    if (raw) params.set('raw', '1');
+    return call(`/api/books/${id}/pages/${pid}?${params}`, { method: 'PUT', body: blob });
+  },
   patchPage: (id, pid, data) => call(`/api/books/${id}/pages/${pid}`, { method: 'PATCH', body: data }),
   deletePage: (id, pid) => call(`/api/books/${id}/pages/${pid}`, { method: 'DELETE' }),
   reorder: (id, ids) => call(`/api/books/${id}/order`, { method: 'POST', body: { ids } }),

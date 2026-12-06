@@ -49,6 +49,8 @@ export async function initEditor(bookId, pageId) {
   let corners = Array.isArray(page.corners) && page.corners.length === 8 ? page.corners.slice() : null;
   let filter = page.filter || book.filter || 'enhance';
   let brightness = Number.isFinite(page.brightness) ? page.brightness : 0;
+  // 旋转按 90° 的圈数记（0..3），存盘时换成角度
+  let rotation = [0, 90, 180, 270].includes(Number(page.rotation)) ? Number(page.rotation) / 90 : 0;
   let previewTimer = null;
   let previewToken = 0;
   let saveTimer = null;
@@ -67,6 +69,7 @@ export async function initEditor(bookId, pageId) {
   const bitmap = await bitmapFromUrl(page.rawUrl);
   base = fitCanvas(bitmap, bitmap.width, bitmap.height, WORK_EDGE);
   bitmap.close?.();
+  if (rotation) base = rotateCanvas(base, rotation); // 上次转过的角度接着用
   paintBase();
 
   if (!corners) {
@@ -185,12 +188,13 @@ export async function initEditor(bookId, pageId) {
     if (!dirty) return;
     dirty = false;
     try {
-      const patch = { corners, filter, brightness };
+      const patch = { corners, filter, brightness, rotation: rotation * 90 };
       if (page.status === 'done') patch.status = 'new'; // 改过就得重新确认
       const { page: fresh } = await api.patchPage(bookId, pageId, patch);
       page.corners = fresh.corners;
       page.filter = fresh.filter;
       page.brightness = fresh.brightness;
+      page.rotation = fresh.rotation || 0;
       if (fresh.status !== page.status) {
         page.status = fresh.status;
         $('ed-sub').textContent = `第 ${index + 1} / ${pages.length} 页 · 调整待确认`;
@@ -250,11 +254,12 @@ export async function initEditor(bookId, pageId) {
       const looked = await applyLook(rectified, filter, brightness);
       const blob = await toBlob(looked, 0.92);
       await api.putPage(bookId, pageId, blob, { status: 'done' });
-      await api.patchPage(bookId, pageId, { corners, filter, brightness, status: 'done' });
+      await api.patchPage(bookId, pageId, { corners, filter, brightness, rotation: rotation * 90, status: 'done' });
       page.status = 'done';
       page.corners = corners.slice();
       page.filter = filter;
       page.brightness = brightness;
+      page.rotation = rotation * 90;
       dirty = false;
       clearTimeout(saveTimer);
       toast(`第 ${index + 1} 页已保存 · ${looked.width}×${looked.height}`);
@@ -304,7 +309,13 @@ export async function initEditor(bookId, pageId) {
       const leftBlob = await toBlob(left, 0.92);
       const rightBlob = await toBlob(right, 0.92);
 
-      await api.putPage(bookId, pageId, leftBlob, { status: 'done' });
+      // 左页：成图和原图都换成左半，四角归满幅、旋转归零，重新打开才对得上
+      await api.putPage(bookId, pageId, leftBlob, { status: 'done', raw: true });
+      await api.patchPage(bookId, pageId, {
+        corners: fullCorners.slice(),
+        rotation: 0,
+        status: 'done',
+      });
       const { page: created } = await api.addPage(bookId, rightBlob, {
         after: pageId,
         status: 'done',
@@ -327,6 +338,7 @@ export async function initEditor(bookId, pageId) {
   function rotate() {
     base = rotateCanvas(base, 1);
     corners = rotateCorners(corners, 1);
+    rotation = (rotation + 1) % 4;
     paintBase();
     syncOverlay();
     schedulePreview();

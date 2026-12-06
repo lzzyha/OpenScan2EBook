@@ -1,13 +1,14 @@
 /**
  * v1.1 新功能冒烟：可缩放取景框 / 双页自动切分 / 处理页调整持久化 / 本地 AI 找边。
  * 用法：node _test/v2.mjs
- * 前置：服务在 https://127.0.0.1:8443 跑着，口令 test1234；Chrome 起在 9223。
+ * 前置：服务在 https://127.0.0.1:8443 跑着，口令 000000（可用 OSE_PASS 覆盖）；Chrome 起在 9223。
  */
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CDP = 'http://127.0.0.1:9223';
+const PASS = process.env.OSE_PASS || '000000';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -124,7 +125,7 @@ async function main() {
 
   await s.wait(`!!document.getElementById('login-pass')`, 15000, '登录页出现');
   if ((await s.eval(`document.querySelector('.view.active')?.id`)) === 'view-login') {
-    await s.eval(`document.getElementById('login-pass').value='test1234'; document.getElementById('login-form').requestSubmit(); true`);
+    await s.eval(`document.getElementById('login-pass').value=${PASS}; document.getElementById('login-form').requestSubmit(); true`);
     await s.wait(`document.querySelector('.view.active')?.id === 'view-library'`, 15000, '登录成功');
   }
   log('登录成功');
@@ -274,6 +275,26 @@ async function main() {
   const restored = await s.eval(`Array.from(document.querySelectorAll('#ed-handles circle')).map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')])`);
   log('重新打开', `黑白=${chip} 亮度=${bright} 四角=${JSON.stringify(restored)}`);
   if (chip !== 'true' || bright !== '20') throw new Error('重开没有恢复上次的调整');
+
+  // ---- 5. 旋转也要记住
+  const dimsBefore = await s.eval(`[document.getElementById('ed-base').width, document.getElementById('ed-base').height]`);
+  await s.eval(`document.getElementById('btn-ed-rotate').click(); true`);
+  await s.wait(`fetch('/api/books/${bookId}').then(r => r.json()).then(d => d.book.pages[0].rotation === 90)`, 15000, '旋转落盘');
+  const dimsRot = await s.eval(`[document.getElementById('ed-base').width, document.getElementById('ed-base').height]`);
+  log('旋转后', `${dimsBefore.join('×')} → ${dimsRot.join('×')}`);
+  if (!(dimsRot[0] > dimsRot[1] && dimsBefore[0] < dimsBefore[1])) throw new Error('旋转没改变画布方向');
+
+  await s.eval(`location.hash = '#/book/${bookId}'; true`);
+  await s.wait(`document.querySelector('.view.active')?.id === 'view-book'`, 10000, '回到书本');
+  await s.eval(`document.querySelectorAll('.page-card')[0].click(); true`);
+  await s.wait(`document.querySelector('.view.active')?.id === 'view-editor'`, 10000, '第三次进入处理页');
+  await s.wait(`document.getElementById('ed-base').width > 0`, 20000, '处理页就绪');
+  await sleep(300);
+  const dimsBack = await s.eval(`[document.getElementById('ed-base').width, document.getElementById('ed-base').height]`);
+  const rotSaved = await s.eval(`fetch('/api/books/${bookId}').then(r => r.json()).then(d => d.book.pages[0].rotation)`, true);
+  log('重开看旋转', `${dimsBack.join('×')} rotation=${rotSaved}`);
+  if (!(dimsBack[0] > dimsBack[1])) throw new Error('重开又转回去了');
+  if (rotSaved !== 90) throw new Error('服务端没记住 rotation');
 
   console.log('\nV2 通过');
   ws.close();

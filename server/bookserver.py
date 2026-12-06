@@ -154,6 +154,7 @@ def public_page(book_id: str, page: dict, index: int) -> dict:
         "corners": page.get("corners"),
         "filter": page.get("filter"),
         "brightness": page.get("brightness", 0),
+        "rotation": page.get("rotation", 0),
         "updated": stamp,
         "rawUrl": media_url(book_id, "raw", page["id"], stamp),
         "pageUrl": media_url(book_id, "page", page["id"], stamp) if page.get("hasPage") else None,
@@ -491,6 +492,10 @@ class Handler(BaseHTTPRequestHandler):
                     width, height = jpeg_size(data)
                     if width:
                         page["width"], page["height"] = width, height
+                    # raw=1：连原图一起换掉（切双页后，这一页的原图就是切出来的那半张）
+                    if (query.get("raw") or [""])[0] == "1":
+                        with open(os.path.join(folders, f"raw-{page_id}.jpg"), "wb") as fh:
+                            fh.write(data)
                 status = (query.get("status") or [""])[0]
                 if status in ("new", "done"):
                     page["status"] = status
@@ -508,6 +513,9 @@ class Handler(BaseHTTPRequestHandler):
                     page["filter"] = data["filter"]
                 if isinstance(data.get("brightness"), (int, float)):
                     page["brightness"] = max(-100, min(100, int(data["brightness"])))
+                rot = data.get("rotation")
+                if isinstance(rot, int) and not isinstance(rot, bool) and rot in (0, 90, 180, 270):
+                    page["rotation"] = rot
                 if data.get("status") in ("new", "done"):
                     page["status"] = data["status"]
                 page["updated"] = time.time()

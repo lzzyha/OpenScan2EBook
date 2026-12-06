@@ -1,10 +1,11 @@
 /**
  * 端到端冒烟：登录 → 新建书 → 假摄像头拍 2 页 → 处理页确认 → 导出 PDF。
  * 用法：node _test/e2e.mjs
- * 前置：服务在 https://127.0.0.1:8443 跑着，口令 test1234；Chrome 用假摄像头起在 9223。
+ * 前置：服务在 https://127.0.0.1:8443 跑着，口令 000000（可用 OSE_PASS 覆盖）；Chrome 用假摄像头起在 9223。
  */
 
 const CDP = 'http://127.0.0.1:9223';
+const PASS = process.env.OSE_PASS || '000000';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function pageTarget() {
@@ -125,7 +126,7 @@ async function main() {
   await s.wait(`!!document.getElementById('login-pass')`, 15000, '登录页出现');
   const view = await s.eval(`document.querySelector('.view.active')?.id`);
   if (view === 'view-login') {
-    await s.eval(`document.getElementById('login-pass').value='test1234'; document.getElementById('login-form').requestSubmit(); true`);
+    await s.eval(`document.getElementById('login-pass').value=${PASS}; document.getElementById('login-form').requestSubmit(); true`);
     await s.wait(`document.querySelector('.view.active')?.id === 'view-library'`, 15000, '登录成功');
   }
   log('登录成功');
