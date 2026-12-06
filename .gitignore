@@ -1,0 +1,41 @@
+# 书籍数据与运行时产物（绝不入库）
+books/
+data/
+output/
+*.log
+
+# 证书与私钥
+.certs/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# 本地配置（可能含 API Key）
+.env
+.env.*
+settings.json
+config.local.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# 构建中间产物
+target/
+dist/
+*.tmp
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
